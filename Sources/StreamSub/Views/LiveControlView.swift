@@ -39,7 +39,7 @@ struct LiveControlView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("需要开启「屏幕与系统录音」权限才能听电脑里的直播声音")
                                 .font(.system(size: 13, weight: .semibold))
-                            Text("点右侧按钮去系统设置里勾选 StreamSub 即可（只听声音，不录屏、不存视频）。")
+                            Text("勾选 StreamSub 后必须点右侧「重启软件」才生效；若原本已开却仍弹窗，先在系统设置里点减号删掉旧条目再重新添加。")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                         }
@@ -51,8 +51,8 @@ struct LiveControlView: View {
                         .tint(.orange)
                         .controlSize(.small)
 
-                        Button("已开启，刷新") {
-                            coordinator.refreshPermissionStatus()
+                        Button("重启软件生效") {
+                            coordinator.relaunchApp()
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)

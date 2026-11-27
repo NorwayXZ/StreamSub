@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import CoreAudio
 import CoreGraphics
@@ -53,47 +54,40 @@ final class SystemAudioCapture: NSObject {
     }
 
     static func fetchRunningApps() async -> [RunningAudioApp] {
-        do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            let myBundleID = Bundle.main.bundleIdentifier ?? ""
-            var seen = Set<String>()
-            var result: [RunningAudioApp] = []
+        // Use NSWorkspace instead of SCShareableContent so listing apps NEVER triggers Screen Recording prompts
+        let myBundleID = Bundle.main.bundleIdentifier ?? ""
+        var seen = Set<String>()
+        var result: [RunningAudioApp] = []
 
-            for app in content.applications {
-                let bid = app.bundleIdentifier
-                let name = app.applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !bid.isEmpty, !name.isEmpty, bid != myBundleID else { continue }
-                // Skip invisible system helpers
-                if bid.hasPrefix("com.apple.WebKit") || bid.hasPrefix("com.apple.SecurityAgent") {
-                    continue
-                }
-                if seen.insert(bid).inserted {
-                    result.append(RunningAudioApp(bundleID: bid, name: name, processID: app.processID))
-                }
+        for app in NSWorkspace.shared.runningApplications {
+            guard app.activationPolicy == .regular else { continue }
+            guard let bid = app.bundleIdentifier, !bid.isEmpty, bid != myBundleID else { continue }
+            let name = (app.localizedName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { continue }
+            if seen.insert(bid).inserted {
+                result.append(RunningAudioApp(bundleID: bid, name: name, processID: app.processIdentifier))
             }
+        }
 
-            // Put common browsers & media players at the top for convenience
-            let preferredPrefixes = [
-                "com.google.Chrome",
-                "com.apple.Safari",
-                "company.thebrowser.Browser", // Arc
-                "org.mozilla.firefox",
-                "com.microsoft.edgemac",
-                "com.brave.Browser",
-                "com.operasoftware.Opera",
-                "com.colliderli.iina",
-                "org.videolan.vlc",
-                "tv.twitch"
-            ]
+        // Put common browsers & media players at the top for convenience
+        let preferredPrefixes = [
+            "com.google.Chrome",
+            "com.apple.Safari",
+            "company.thebrowser.Browser", // Arc
+            "org.mozilla.firefox",
+            "com.microsoft.edgemac",
+            "com.brave.Browser",
+            "com.operasoftware.Opera",
+            "com.colliderli.iina",
+            "org.videolan.vlc",
+            "tv.twitch"
+        ]
 
-            return result.sorted { a, b in
-                let rankA = preferredPrefixes.firstIndex(where: { a.bundleID.hasPrefix($0) }) ?? 999
-                let rankB = preferredPrefixes.firstIndex(where: { b.bundleID.hasPrefix($0) }) ?? 999
-                if rankA != rankB { return rankA < rankB }
-                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
-            }
-        } catch {
-            return []
+        return result.sorted { a, b in
+            let rankA = preferredPrefixes.firstIndex(where: { a.bundleID.hasPrefix($0) }) ?? 999
+            let rankB = preferredPrefixes.firstIndex(where: { b.bundleID.hasPrefix($0) }) ?? 999
+            if rankA != rankB { return rankA < rankB }
+            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
         }
     }
 
@@ -134,10 +128,8 @@ final class SystemAudioCapture: NSObject {
     }
 
     private func startScreenCapture(appBundleID: String?) async throws {
-        if !Self.hasScreenCapturePermission() {
-            _ = Self.requestScreenCapturePermission()
-        }
-
+        // Avoid calling CGRequestScreenCaptureAccess() right before SCShareableContent,
+        // which causes macOS to pop duplicate system dialogs.
         let content: SCShareableContent
         do {
             content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)

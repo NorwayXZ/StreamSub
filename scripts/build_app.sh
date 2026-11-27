@@ -65,8 +65,19 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-echo "==> Ad-hoc code signing $APP_BUNDLE..."
-codesign --force --deep --sign - "$APP_BUNDLE"
+SIGN_ID="${SIGN_IDENTITY:-}"
+if [[ -z "$SIGN_ID" ]]; then
+  SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | grep -m1 "Apple Development" | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+fi
+if [[ -z "$SIGN_ID" ]]; then
+  SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | grep -m1 "Local Code Sign" | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+fi
+if [[ -z "$SIGN_ID" ]]; then
+  SIGN_ID="-"
+fi
+
+echo "==> Code signing $APP_BUNDLE with identity: $SIGN_ID..."
+codesign --force --deep --sign "$SIGN_ID" "$APP_BUNDLE"
 
 echo "==> Packaging $DIST_DIR/$ZIP_NAME..."
 ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "$DIST_DIR/$ZIP_NAME"

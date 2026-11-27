@@ -321,10 +321,20 @@ final class StreamSubCoordinator: ObservableObject {
     }
 
     func openScreenCaptureSettings() {
-        _ = SystemAudioCapture.requestScreenCapturePermission()
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    func relaunchApp() {
+        let bundlePath = Bundle.main.bundlePath
+        guard bundlePath.hasSuffix(".app") else { return }
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = ["-c", "while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done; open -n \"\(bundlePath)\""]
+        try? proc.run()
+        NSApplication.shared.terminate(nil)
     }
 
     func refreshRunningApps() async {
