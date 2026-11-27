@@ -215,7 +215,7 @@ struct CloudSettingsView: View {
     private var cloudCredentialsCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("接口与密钥配置", systemImage: "key.fill")
+                Label("\(coordinator.config.provider.displayName) · 独立密钥与地址配置", systemImage: "key.fill")
                     .font(.system(size: 14, weight: .semibold))
                 Spacer()
                 Button {
@@ -414,15 +414,22 @@ struct CloudSettingsView: View {
     private func providerCard(_ provider: CloudProvider) -> some View {
         let selected = coordinator.config.provider == provider
         let isLocal = provider == .localApple
+        let configured = provider.requiresAPIKey && coordinator.config.hasSavedKey(for: provider)
         return Button {
             coordinator.config.provider = provider
             coordinator.connectionTestMessage = nil
         } label: {
             VStack(alignment: .leading, spacing: 7) {
-                HStack {
+                HStack(spacing: 6) {
                     Text(provider.displayName)
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(.primary)
+                    if configured {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.green)
+                            .help("已保存该平台的 API Key")
+                    }
                     Spacer()
                     Text(provider.badge)
                         .font(.system(size: 10, weight: .semibold))

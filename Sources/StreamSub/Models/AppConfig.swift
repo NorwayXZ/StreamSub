@@ -1,12 +1,18 @@
 import Foundation
 
-struct AppConfig: Codable, Equatable {
-    // Cloud engine
-    var provider: CloudProvider = .openAIRealtime
+struct ProviderCredentials: Codable, Equatable {
     var apiKey: String = ""
     var baseURL: String = ""
     var model: String = ""
+}
+
+struct AppConfig: Codable, Equatable {
+    // Active engine
+    var provider: CloudProvider = .openAIRealtime
     var geminiTransportMode: GeminiTransportMode = .liveWebSocket
+
+    // Independent saved credentials per provider (keyed by CloudProvider.rawValue)
+    var providerCredentials: [String: ProviderCredentials] = [:]
 
     // OpenAI-compatible STT settings
     var transcriptionBackend: TranscriptionBackend = .appleNative
@@ -48,17 +54,103 @@ struct AppConfig: Codable, Equatable {
     var autoCheckUpdates: Bool = true
     var githubRepo: String = "NorwayXZ/StreamSub"
 
+    // MARK: - Per-Provider Convenience Accessors
+
+    var apiKey: String {
+        get { providerCredentials[provider.rawValue]?.apiKey ?? "" }
+        set {
+            var creds = providerCredentials[provider.rawValue] ?? ProviderCredentials()
+            creds.apiKey = newValue
+            providerCredentials[provider.rawValue] = creds
+        }
+    }
+
+    var baseURL: String {
+        get { providerCredentials[provider.rawValue]?.baseURL ?? "" }
+        set {
+            var creds = providerCredentials[provider.rawValue] ?? ProviderCredentials()
+            creds.baseURL = newValue
+            providerCredentials[provider.rawValue] = creds
+        }
+    }
+
+    var model: String {
+        get { providerCredentials[provider.rawValue]?.model ?? "" }
+        set {
+            var creds = providerCredentials[provider.rawValue] ?? ProviderCredentials()
+            creds.model = newValue
+            providerCredentials[provider.rawValue] = creds
+        }
+    }
+
+    func hasSavedKey(for targetProvider: CloudProvider) -> Bool {
+        guard targetProvider.requiresAPIKey else { return true }
+        let key = providerCredentials[targetProvider.rawValue]?.apiKey ?? ""
+        return !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case provider
+        case geminiTransportMode
+        case providerCredentials
+        // Legacy flat keys (read-only migration from <= v1.2.0)
+        case apiKey
+        case baseURL
+        case model
+        case transcriptionBackend
+        case transcriptionModel
+        case transcriptionBaseURL
+        case transcriptionAPIKey
+        case sourceLanguage
+        case targetLanguage
+        case gamePreset
+        case customGlossary
+        case audioSourceMode
+        case selectedAppBundleID
+        case vadSensitivity
+        case maxChunkSeconds
+        case showBilingual
+        case fontSize
+        case originalFontSize
+        case backgroundOpacity
+        case cornerRadius
+        case maxVisibleLines
+        case textColorPreset
+        case textShadowEnabled
+        case autoFadeSeconds
+        case clickThroughLocked
+        case overlayX
+        case overlayY
+        case overlayWidth
+        case overlayHeight
+        case autoCheckUpdates
+        case githubRepo
+    }
+
     init() {}
 
-    // Backward-compatible decoding so app updates never wipe saved API keys or settings
+    // Backward-compatible decoding: migrates old flat apiKey/baseURL/model cleanly into per-provider storage
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppConfig()
         provider = try c.decodeIfPresent(CloudProvider.self, forKey: .provider) ?? d.provider
-        apiKey = try c.decodeIfPresent(String.self, forKey: .apiKey) ?? d.apiKey
-        baseURL = try c.decodeIfPresent(String.self, forKey: .baseURL) ?? d.baseURL
-        model = try c.decodeIfPresent(String.self, forKey: .model) ?? d.model
         geminiTransportMode = try c.decodeIfPresent(GeminiTransportMode.self, forKey: .geminiTransportMode) ?? d.geminiTransportMode
+        providerCredentials = try c.decodeIfPresent([String: ProviderCredentials].self, forKey: .providerCredentials) ?? [:]
+
+        // Migrate legacy flat credentials if providerCredentials doesn't yet hold the active provider
+        if providerCredentials[provider.rawValue] == nil {
+            let legacyKey = try c.decodeIfPresent(String.self, forKey: .apiKey) ?? ""
+            let legacyURL = try c.decodeIfPresent(String.self, forKey: .baseURL) ?? ""
+            let legacyModel = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+            if !legacyKey.isEmpty || !legacyURL.isEmpty || !legacyModel.isEmpty {
+                providerCredentials[provider.rawValue] = ProviderCredentials(
+                    apiKey: legacyKey,
+                    baseURL: legacyURL,
+                    model: legacyModel
+                )
+            }
+        }
+
         transcriptionBackend = try c.decodeIfPresent(TranscriptionBackend.self, forKey: .transcriptionBackend) ?? d.transcriptionBackend
         transcriptionModel = try c.decodeIfPresent(String.self, forKey: .transcriptionModel) ?? d.transcriptionModel
         transcriptionBaseURL = try c.decodeIfPresent(String.self, forKey: .transcriptionBaseURL) ?? d.transcriptionBaseURL
@@ -87,6 +179,41 @@ struct AppConfig: Codable, Equatable {
         overlayHeight = try c.decodeIfPresent(Double.self, forKey: .overlayHeight) ?? d.overlayHeight
         autoCheckUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoCheckUpdates) ?? d.autoCheckUpdates
         githubRepo = try c.decodeIfPresent(String.self, forKey: .githubRepo) ?? d.githubRepo
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(provider, forKey: .provider)
+        try c.encode(geminiTransportMode, forKey: .geminiTransportMode)
+        try c.encode(providerCredentials, forKey: .providerCredentials)
+        try c.encode(transcriptionBackend, forKey: .transcriptionBackend)
+        try c.encode(transcriptionModel, forKey: .transcriptionModel)
+        try c.encode(transcriptionBaseURL, forKey: .transcriptionBaseURL)
+        try c.encode(transcriptionAPIKey, forKey: .transcriptionAPIKey)
+        try c.encode(sourceLanguage, forKey: .sourceLanguage)
+        try c.encode(targetLanguage, forKey: .targetLanguage)
+        try c.encode(gamePreset, forKey: .gamePreset)
+        try c.encode(customGlossary, forKey: .customGlossary)
+        try c.encode(audioSourceMode, forKey: .audioSourceMode)
+        try c.encode(selectedAppBundleID, forKey: .selectedAppBundleID)
+        try c.encode(vadSensitivity, forKey: .vadSensitivity)
+        try c.encode(maxChunkSeconds, forKey: .maxChunkSeconds)
+        try c.encode(showBilingual, forKey: .showBilingual)
+        try c.encode(fontSize, forKey: .fontSize)
+        try c.encode(originalFontSize, forKey: .originalFontSize)
+        try c.encode(backgroundOpacity, forKey: .backgroundOpacity)
+        try c.encode(cornerRadius, forKey: .cornerRadius)
+        try c.encode(maxVisibleLines, forKey: .maxVisibleLines)
+        try c.encode(textColorPreset, forKey: .textColorPreset)
+        try c.encode(textShadowEnabled, forKey: .textShadowEnabled)
+        try c.encode(autoFadeSeconds, forKey: .autoFadeSeconds)
+        try c.encode(clickThroughLocked, forKey: .clickThroughLocked)
+        try c.encodeIfPresent(overlayX, forKey: .overlayX)
+        try c.encodeIfPresent(overlayY, forKey: .overlayY)
+        try c.encode(overlayWidth, forKey: .overlayWidth)
+        try c.encode(overlayHeight, forKey: .overlayHeight)
+        try c.encode(autoCheckUpdates, forKey: .autoCheckUpdates)
+        try c.encode(githubRepo, forKey: .githubRepo)
     }
 
     var effectiveBaseURL: String {
