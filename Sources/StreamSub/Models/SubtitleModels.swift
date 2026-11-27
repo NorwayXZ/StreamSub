@@ -108,7 +108,7 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .localApple: return "Apple On-Device"
         case .sonioxRealtime: return "stt-rt-v4"
-        case .stepFunRealtime: return "step-audio-2-mini"
+        case .stepFunRealtime: return "stepaudio-3-realtime"
         case .alibabaLiveTranslate: return "qwen3-livetranslate-flash-realtime"
         case .geminiAudio: return "自动匹配最佳 Live 模型"
         case .openAIRealtime: return "gpt-realtime-mini"
@@ -124,7 +124,7 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
         case .sonioxRealtime:
             return ["stt-rt-v4", "stt-rt-v6", "stt-rt-v3", "stt-rt-preview"]
         case .stepFunRealtime:
-            return ["step-audio-2-mini", "step-audio-2", "step-1o-audio", "step-audio-2-mini-think"]
+            return ["stepaudio-3-realtime", "stepaudio-2.5-realtime", "step-audio-2", "step-audio-2-mini"]
         case .alibabaLiveTranslate:
             return ["qwen3-livetranslate-flash-realtime", "qwen3.8-livetranslate-flash-realtime", "qwen3.5-livetranslate-flash-realtime", "qwen-omni-turbo-realtime"]
         case .geminiAudio:

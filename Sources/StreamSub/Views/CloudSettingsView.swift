@@ -322,7 +322,7 @@ struct CloudSettingsView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "bolt.fill")
                         .foregroundStyle(.blue)
-                    Text("国内直连免代理，延迟约 1 秒；接口地址留空自动连接官方 api.stepfun.com，推荐 step-audio-2-mini。")
+                    Text("国内直连免代理，留空默认使用最新旗舰 stepaudio-3-realtime（实测响应不到 0.5 秒，仅出文字更省钱）。")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                     Spacer()

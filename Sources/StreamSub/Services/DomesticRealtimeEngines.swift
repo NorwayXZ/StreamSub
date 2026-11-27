@@ -223,14 +223,21 @@ final class StepFunRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
             let remaining = activeTranslatedText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !remaining.isEmpty {
                 onEvent?(.completedEntry(id: activeEntryID, original: pendingOriginalText, translated: remaining))
+            } else if let doneText = ((json["transcript"] as? String) ?? (json["text"] as? String))?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !doneText.isEmpty {
+                onEvent?(.completedEntry(id: activeEntryID, original: pendingOriginalText, translated: doneText))
             }
             activeTranslatedText = ""
             pendingOriginalText = ""
             activeEntryID = UUID()
 
         case "conversation.item.input_audio_transcription.delta":
-            if let delta = json["delta"] as? String, !delta.isEmpty {
-                pendingOriginalText += delta
+            // StepFun emits cumulative partial transcripts in `delta` (not single-word increments)
+            if let delta = json["delta"] as? String {
+                let cleaned = delta.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleaned.isEmpty {
+                    pendingOriginalText = cleaned
+                }
             }
 
         case "conversation.item.input_audio_transcription.completed":
@@ -578,6 +585,9 @@ final class AlibabaLiveTranslateEngine: CloudTranslationEngine, @unchecked Senda
             let remaining = activeTranslatedText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !remaining.isEmpty {
                 onEvent?(.completedEntry(id: activeEntryID, original: pendingOriginalText, translated: remaining))
+            } else if let doneText = ((json["transcript"] as? String) ?? (json["text"] as? String))?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !doneText.isEmpty {
+                onEvent?(.completedEntry(id: activeEntryID, original: pendingOriginalText, translated: doneText))
             }
             activeTranslatedText = ""
             pendingOriginalText = ""
