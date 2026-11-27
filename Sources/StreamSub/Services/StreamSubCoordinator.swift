@@ -54,11 +54,14 @@ final class StreamSubCoordinator: ObservableObject {
     @Published var isOverlayVisible: Bool = false
     @Published var statusNotice: String? = nil
 
-    // Connection test UI state
+    // Connection test & model list UI state
     @Published var isTestingConnection: Bool = false
     @Published var connectionTestMessage: String? = nil
     @Published var connectionTestSucceeded: Bool? = nil
     @Published var discoveredGeminiLiveModels: [String] = []
+    @Published var fetchedModelsByProvider: [String: [String]] = [:]
+    @Published var isFetchingModels: Bool = false
+    @Published var modelFetchError: String? = nil
 
     let updater = AppUpdater()
     let appleTranslationBridge = AppleTranslationBridge()
@@ -428,6 +431,41 @@ final class StreamSubCoordinator: ObservableObject {
             statusNotice = "苹果离线翻译语言包已就绪，可以直接体验 0.5 秒极速本地翻译！"
         } catch {
             statusNotice = "准备本地语言包失败：\(error.localizedDescription)"
+        }
+    }
+
+    func currentFetchedModels() -> [String] {
+        let key = config.provider.rawValue
+        if let list = fetchedModelsByProvider[key], !list.isEmpty {
+            return list
+        }
+        if config.provider == .geminiAudio && !discoveredGeminiLiveModels.isEmpty {
+            return discoveredGeminiLiveModels
+        }
+        return []
+    }
+
+    @discardableResult
+    func fetchModelsForCurrentProvider() async -> Bool {
+        isFetchingModels = true
+        modelFetchError = nil
+        let targetProvider = config.provider
+        let res = await ModelListFetcher.fetchModels(for: config)
+        isFetchingModels = false
+        switch res {
+        case .success(let models):
+            fetchedModelsByProvider[targetProvider.rawValue] = models
+            if targetProvider == .geminiAudio {
+                discoveredGeminiLiveModels = models
+            }
+            if models.isEmpty {
+                modelFetchError = "未查询到可用模型，请检查 API Key 或手动填写。"
+                return false
+            }
+            return true
+        case .failure(let err):
+            modelFetchError = err.localizedDescription
+            return false
         }
     }
 

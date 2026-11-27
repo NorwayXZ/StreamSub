@@ -18,7 +18,7 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
     private let stateQueue = DispatchQueue(label: "com.streamsub.soniox.state")
     private var audioSendBuffer = Data()
     private var lastAudioSentAt: Date = Date()
-    private var activeModel: String = "stt-rt-v4"
+    private var activeModel: String = "stt-rt-v6"
 
     // Rolling token accumulators for the current live subtitle line
     private var activeEntryID = UUID()
@@ -130,7 +130,7 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
     private func receiveLoop(task: URLSessionWebSocketTask) async {
         var activeTask = task
         var retryCount = 0
-        var fallbackModels = ["stt-rt-v6", "stt-rt-v3", "stt-rt-preview"].filter { $0 != activeModel }
+        var fallbackModels = ["stt-rt-v6", "stt-rt-v4", "stt-rt-v3", "stt-rt-preview"].filter { $0 != activeModel }
 
         while !isStopped && !Task.isCancelled {
             do {
@@ -388,7 +388,7 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
 
         let userModel = config.model.trimmingCharacters(in: .whitespacesAndNewlines)
         let candidateModels = userModel.isEmpty
-            ? ["stt-rt-v4", "stt-rt-v6", "stt-rt-v3", "stt-rt-preview"]
+            ? ["stt-rt-v6", "stt-rt-v4", "stt-rt-v3", "stt-rt-preview"]
             : [userModel]
 
         var lastErr: Error = CloudEngineError.malformedResponse("连接 Soniox 失败")

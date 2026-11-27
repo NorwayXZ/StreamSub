@@ -5,6 +5,8 @@ struct CloudSettingsView: View {
     @ObservedObject var coordinator: StreamSubCoordinator
     @State private var showAPIKey = false
     @State private var showSTTKey = false
+    @State private var showModelPicker = false
+    @State private var modelSearchText = ""
 
     private let gridColumns = [
         GridItem(.flexible(), spacing: 12),
@@ -339,8 +341,54 @@ struct CloudSettingsView: View {
                     Text(coordinator.config.provider == .tencentRealtime ? "翻译模型（留空默认 hunyuan-translation-lite）" : "模型名称（留空使用默认）")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
-                    TextField(coordinator.config.provider.defaultModel, text: $coordinator.config.model)
-                        .textFieldStyle(.roundedBorder)
+                    HStack(spacing: 6) {
+                        TextField(coordinator.config.provider.defaultModel, text: $coordinator.config.model)
+                            .textFieldStyle(.roundedBorder)
+
+                        Button {
+                            Task {
+                                let ok = await coordinator.fetchModelsForCurrentProvider()
+                                if ok {
+                                    modelSearchText = ""
+                                    showModelPicker = true
+                                }
+                            }
+                        } label: {
+                            if coordinator.isFetchingModels {
+                                HStack(spacing: 4) {
+                                    ProgressView().controlSize(.small)
+                                    Text("获取中")
+                                }
+                            } else {
+                                Label("获取模型", systemImage: "arrow.triangle.2.circlepath")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                        .disabled(coordinator.isFetchingModels)
+                        .help("用当前 API Key 在线拉取该平台所有可用模型")
+
+                        Button {
+                            modelSearchText = ""
+                            showModelPicker.toggle()
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                        .help("打开模型列表直接点选")
+                        .popover(isPresented: $showModelPicker, arrowEdge: .bottom) {
+                            modelPickerPopover
+                        }
+                    }
+
+                    if let fetchErr = coordinator.modelFetchError {
+                        Text("获取模型失败：\(fetchErr)")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.red)
+                            .lineLimit(2)
+                    }
                 }
             }
 
@@ -487,28 +535,28 @@ struct CloudSettingsView: View {
                 }
             }
 
-            // Suggested model quick-pick chips
-            let quickModels = (coordinator.config.provider == .geminiAudio && !coordinator.discoveredGeminiLiveModels.isEmpty)
-                ? Array(coordinator.discoveredGeminiLiveModels.prefix(4))
+            // Suggested or live-fetched model quick-pick chips
+            let liveFetched = coordinator.currentFetchedModels()
+            let quickModels = !liveFetched.isEmpty
+                ? Array(liveFetched.prefix(6))
                 : coordinator.config.provider.suggestedModels
             if !quickModels.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        Text(coordinator.config.provider == .geminiAudio && !coordinator.discoveredGeminiLiveModels.isEmpty ? "账号可用模型：" : "常用模型：")
+                        Text(!liveFetched.isEmpty ? "已获取 (\(liveFetched.count))：" : "常用模型：")
                             .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                        if coordinator.config.provider == .geminiAudio && coordinator.config.geminiTransportMode == .liveWebSocket {
-                            Button("自动匹配") {
-                                coordinator.config.model = ""
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
+                            .foregroundStyle(!liveFetched.isEmpty ? .green : .secondary)
+                        Button("使用默认") {
+                            coordinator.config.model = ""
                         }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
                         ForEach(quickModels, id: \.self) { m in
                             Button(m) {
                                 coordinator.config.model = m
                             }
                             .buttonStyle(.bordered)
+                            .tint(coordinator.config.model == m ? .accentColor : nil)
                             .controlSize(.mini)
                         }
                     }
@@ -581,6 +629,106 @@ struct CloudSettingsView: View {
         )
     }
 
+    private var modelPickerPopover: some View {
+        let fetched = coordinator.currentFetchedModels()
+        let baseList = !fetched.isEmpty ? fetched : coordinator.config.provider.suggestedModels
+        let query = modelSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = query.isEmpty
+            ? baseList
+            : baseList.filter { $0.lowercased().contains(query) }
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(!fetched.isEmpty ? "已获取 \(fetched.count) 个在线模型" : "推荐模型（点右侧可在线获取全部）")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer()
+                Button {
+                    Task { _ = await coordinator.fetchModelsForCurrentProvider() }
+                } label: {
+                    if coordinator.isFetchingModels {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label("刷新", systemImage: "arrow.clockwise")
+                            .font(.system(size: 11.5))
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .disabled(coordinator.isFetchingModels)
+            }
+
+            if baseList.count > 5 {
+                TextField("搜索模型名...", text: $modelSearchText)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    Button {
+                        coordinator.config.model = ""
+                        showModelPicker = false
+                    } label: {
+                        HStack {
+                            Text("留空（自动默认：\(coordinator.config.provider.defaultModel)）")
+                                .font(.system(size: 12, weight: .medium))
+                            Spacer()
+                            if coordinator.config.model.isEmpty {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(
+                            coordinator.config.model.isEmpty ? Color.accentColor.opacity(0.12) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 6)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Divider()
+
+                    if filtered.isEmpty {
+                        Text("没有匹配的模型")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .padding(8)
+                    } else {
+                        ForEach(filtered, id: \.self) { m in
+                            Button {
+                                coordinator.config.model = m
+                                showModelPicker = false
+                            } label: {
+                                HStack {
+                                    Text(m)
+                                        .font(.system(size: 12, design: .monospaced))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    if coordinator.config.model == m {
+                                        Image(systemName: "checkmark")
+                                            .foregroundStyle(Color.accentColor)
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .background(
+                                    coordinator.config.model == m ? Color.accentColor.opacity(0.12) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 6)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: 280)
+        }
+        .padding(12)
+        .frame(width: 340)
+    }
+
     private func providerCard(_ provider: CloudProvider) -> some View {
         let selected = coordinator.config.provider == provider
         let isLocal = provider == .localApple
@@ -588,6 +736,7 @@ struct CloudSettingsView: View {
         return Button {
             coordinator.config.provider = provider
             coordinator.connectionTestMessage = nil
+            coordinator.modelFetchError = nil
         } label: {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 6) {

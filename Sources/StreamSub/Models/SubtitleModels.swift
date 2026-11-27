@@ -119,7 +119,7 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
     var defaultModel: String {
         switch self {
         case .localApple: return "Apple On-Device"
-        case .sonioxRealtime: return "stt-rt-v4"
+        case .sonioxRealtime: return "stt-rt-v6"
         case .stepFunRealtime: return "stepaudio-3-realtime"
         case .alibabaLiveTranslate: return "qwen3.8-livetranslate-flash-realtime"
         case .zhipuGLMRealtime: return "glm-realtime-flash"
@@ -136,7 +136,7 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
         case .localApple:
             return []
         case .sonioxRealtime:
-            return ["stt-rt-v4", "stt-rt-v6", "stt-rt-v3", "stt-rt-preview"]
+            return ["stt-rt-v6", "stt-rt-v4", "stt-rt-v3", "stt-rt-preview"]
         case .stepFunRealtime:
             return ["stepaudio-3-realtime", "stepaudio-2.5-realtime", "step-audio-2", "step-audio-2-mini"]
         case .alibabaLiveTranslate:
