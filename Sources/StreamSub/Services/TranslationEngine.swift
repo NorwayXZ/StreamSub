@@ -608,19 +608,141 @@ enum AppleSpeechTranscriber {
     }
 }
 
-// MARK: - 3. OpenAI-Compatible Pipeline Engine (Apple STT or Cloud Whisper + Cloud Chat Translation)
+// MARK: - 3. Local Apple On-Device Streaming Engine (Sub-Second Latency, Free, No API Key)
+
+final class LocalAppleTranslationEngine: CloudTranslationEngine, @unchecked Sendable {
+    var preferredSampleRate: Int { 16000 }
+
+    private let bridge: AppleTranslationBridge
+    private let speechStream = ContinuousSpeechStream()
+    private let workerQueue = DispatchQueue(label: "com.streamsub.local.worker")
+    private var config: AppConfig = AppConfig()
+    private var onEvent: ((TranslationEngineEvent) -> Void)?
+    private var isStopped = false
+
+    private var partialTask: Task<Void, Never>?
+    private var lastPartialRequestedAt: Date = .distantPast
+    private var latestPartialTextByID: [UUID: String] = [:]
+
+    init(bridge: AppleTranslationBridge) {
+        self.bridge = bridge
+    }
+
+    func start(config: AppConfig, onEvent: @escaping (TranslationEngineEvent) -> Void) async throws {
+        self.config = config
+        self.onEvent = onEvent
+        self.isStopped = false
+        self.latestPartialTextByID = [:]
+
+        // Ensure Apple offline translation pack & session are ready before starting audio
+        try await bridge.prepare(source: config.sourceLanguage, target: config.targetLanguage)
+
+        try await speechStream.start(language: config.sourceLanguage) { [weak self] output in
+            self?.handleSpeechOutput(output)
+        }
+        onEvent(.connected)
+    }
+
+    func updateConfig(_ config: AppConfig) {
+        let langChanged = (self.config.sourceLanguage != config.sourceLanguage) ||
+            (self.config.targetLanguage != config.targetLanguage)
+        self.config = config
+        speechStream.updateLanguage(config.sourceLanguage)
+        if langChanged && !isStopped {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                try? await self.bridge.prepare(source: config.sourceLanguage, target: config.targetLanguage)
+            }
+        }
+    }
+
+    func processAudio(_ chunk: CapturedAudioChunk) {
+        guard !isStopped else { return }
+        speechStream.appendAudio(chunk)
+    }
+
+    func stop() async {
+        isStopped = true
+        partialTask?.cancel()
+        partialTask = nil
+        speechStream.stop()
+    }
+
+    private func handleSpeechOutput(_ output: SpeechStreamOutput) {
+        guard !isStopped else { return }
+        switch output {
+        case .partialPhrase(let id, let text):
+            workerQueue.async { [weak self] in
+                guard let self, !self.isStopped else { return }
+                self.latestPartialTextByID[id] = text
+                // Light throttle (150ms) so live subtitle updates ~6x/sec without overwhelming session
+                let now = Date()
+                let elapsed = now.timeIntervalSince(self.lastPartialRequestedAt)
+                self.partialTask?.cancel()
+                let delayNs: UInt64 = elapsed >= 0.15 ? 0 : UInt64((0.15 - elapsed) * 1_000_000_000)
+
+                self.partialTask = Task { [weak self] in
+                    if delayNs > 0 {
+                        try? await Task.sleep(nanoseconds: delayNs)
+                    }
+                    guard let self, !Task.isCancelled, !self.isStopped else { return }
+                    self.workerQueue.async { self.lastPartialRequestedAt = Date() }
+                    do {
+                        let zh = try await self.bridge.translate(text)
+                        guard !Task.isCancelled, !self.isStopped else { return }
+                        let cleaned = zh.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !cleaned.isEmpty {
+                            self.onEvent?(.partialUpdate(id: id, original: text, translated: cleaned))
+                        }
+                    } catch {
+                        // Show English original cleanly while waiting
+                        if !self.isStopped && self.config.showBilingual {
+                            self.onEvent?(.partialUpdate(id: id, original: text, translated: "..."))
+                        }
+                    }
+                }
+            }
+
+        case .committedPhrase(let id, let text):
+            workerQueue.async { [weak self] in
+                guard let self, !self.isStopped else { return }
+                self.partialTask?.cancel()
+                self.latestPartialTextByID.removeValue(forKey: id)
+                Task { [weak self] in
+                    guard let self, !self.isStopped else { return }
+                    do {
+                        let zh = try await self.bridge.translate(text)
+                        let cleaned = zh.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !cleaned.isEmpty else { return }
+                        self.onEvent?(.completedEntry(id: id, original: text, translated: cleaned))
+                    } catch {
+                        if !self.isStopped {
+                            self.onEvent?(.error("本地翻译出错：\(error.localizedDescription)"))
+                        }
+                    }
+                }
+            }
+
+        case .error(let msg):
+            onEvent?(.error(msg))
+        }
+    }
+}
+
+// MARK: - 4. OpenAI-Compatible Pipeline Engine (Streaming Apple STT or Cloud Whisper + Streaming SSE Cloud Translation)
 
 final class OpenAICompatibleEngine: CloudTranslationEngine, @unchecked Sendable {
     var preferredSampleRate: Int { 16000 }
 
     private var config: AppConfig = AppConfig()
     private var onEvent: ((TranslationEngineEvent) -> Void)?
+    private let speechStream = ContinuousSpeechStream()
     private let segmenter = SpeechSegmenter(sampleRate: 16000)
     private let workerQueue = DispatchQueue(label: "com.streamsub.compat.worker")
     private var isStopped = false
     private var recentContext: [String] = []
     private var inFlightCount = 0
-    private var forcedAppleSTTFallback = false
+    private var usingStreamingSpeech = false
 
     // Common Whisper silence-hallucination phrases to suppress cleanly
     private static let hallucinationBlocklist: Set<String> = [
@@ -647,25 +769,32 @@ final class OpenAICompatibleEngine: CloudTranslationEngine, @unchecked Sendable 
         self.isStopped = false
         self.recentContext = []
         self.inFlightCount = 0
-        self.forcedAppleSTTFallback = false
-
-        if config.transcriptionBackend == .appleNative {
-            try await AppleSpeechTranscriber.ensureAuthorized()
-        }
 
         segmenter.reset()
         segmenter.updateParameters(
             rmsThreshold: Float(config.vadSensitivity),
             maxChunkSeconds: config.maxChunkSeconds
         )
+
+        if config.transcriptionBackend == .appleNative {
+            try await startContinuousSpeech()
+        } else {
+            usingStreamingSpeech = false
+        }
+
         onEvent(.connected)
+    }
+
+    private func startContinuousSpeech() async throws {
+        usingStreamingSpeech = true
+        try await speechStream.start(language: config.sourceLanguage) { [weak self] output in
+            self?.handleSpeechStreamOutput(output)
+        }
     }
 
     func updateConfig(_ config: AppConfig) {
         self.config = config
-        if config.transcriptionBackend == .appleNative {
-            forcedAppleSTTFallback = false
-        }
+        speechStream.updateLanguage(config.sourceLanguage)
         segmenter.updateParameters(
             rmsThreshold: Float(config.vadSensitivity),
             maxChunkSeconds: config.maxChunkSeconds
@@ -674,6 +803,12 @@ final class OpenAICompatibleEngine: CloudTranslationEngine, @unchecked Sendable 
 
     func processAudio(_ chunk: CapturedAudioChunk) {
         guard !isStopped else { return }
+
+        if usingStreamingSpeech {
+            speechStream.appendAudio(chunk)
+            return
+        }
+
         let result = segmenter.append(samples: chunk.samples, rms: chunk.rmsLevel)
         guard let segment = result.segment else { return }
 
@@ -684,55 +819,76 @@ final class OpenAICompatibleEngine: CloudTranslationEngine, @unchecked Sendable 
 
             let currentConfig = self.config
             let ctx = self.recentContext
-            let useAppleFallback = self.forcedAppleSTTFallback
             Task { [weak self] in
                 defer {
                     self?.workerQueue.async {
                         self?.inFlightCount = max(0, (self?.inFlightCount ?? 1) - 1)
                     }
                 }
-                await self?.processSegment(segment, config: currentConfig, context: ctx, useAppleFallback: useAppleFallback)
+                await self?.processWhisperSegment(segment, config: currentConfig, context: ctx)
             }
         }
     }
 
     func stop() async {
         isStopped = true
+        usingStreamingSpeech = false
+        speechStream.stop()
         segmenter.reset()
     }
 
-    private func processSegment(
-        _ segment: AudioSpeechSegment,
-        config: AppConfig,
-        context: [String],
-        useAppleFallback: Bool
-    ) async {
+    private func handleSpeechStreamOutput(_ output: SpeechStreamOutput) {
+        guard !isStopped else { return }
+        switch output {
+        case .partialPhrase(let id, let text):
+            // Immediately display live spoken original text so screen reacts in ~300ms
+            if config.showBilingual {
+                onEvent?(.partialUpdate(id: id, original: text, translated: "正在翻译..."))
+            }
+
+        case .committedPhrase(let id, let text):
+            let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty, !Self.isLikelyHallucination(cleaned) else { return }
+
+            workerQueue.async { [weak self] in
+                guard let self, !self.isStopped else { return }
+                guard self.inFlightCount < 3 else { return }
+                self.inFlightCount += 1
+
+                let currentConfig = self.config
+                let ctx = self.recentContext
+                Task { [weak self] in
+                    defer {
+                        self?.workerQueue.async {
+                            self?.inFlightCount = max(0, (self?.inFlightCount ?? 1) - 1)
+                        }
+                    }
+                    await self?.runStreamingTranslation(entryID: id, original: cleaned, config: currentConfig, context: ctx)
+                }
+            }
+
+        case .error(let msg):
+            onEvent?(.error(msg))
+        }
+    }
+
+    private func processWhisperSegment(_ segment: AudioSpeechSegment, config: AppConfig, context: [String]) async {
         do {
             let transcript: String
-            if config.transcriptionBackend == .appleNative || useAppleFallback {
-                transcript = try await AppleSpeechTranscriber.transcribe(
-                    samples: segment.samples,
-                    sampleRate: segment.sampleRate,
-                    language: config.sourceLanguage
-                )
-            } else {
-                do {
-                    transcript = try await transcribeAudioViaWhisper(wavData: segment.wavData, config: config)
-                } catch let err as CloudEngineError {
-                    // Auto-fallback when user's relay does not implement /v1/audio/transcriptions (404/405)
-                    if case .httpError(let code, _) = err, (code == 404 || code == 405) {
-                        workerQueue.async { [weak self] in
-                            self?.forcedAppleSTTFallback = true
-                        }
-                        onEvent?(.statusNotice("当前中转站不支持 Whisper 接口，已自动切换为「苹果自带听写 + 云端翻译」"))
-                        transcript = try await AppleSpeechTranscriber.transcribe(
-                            samples: segment.samples,
-                            sampleRate: segment.sampleRate,
-                            language: config.sourceLanguage
-                        )
-                    } else {
-                        throw err
-                    }
+            do {
+                transcript = try await transcribeAudioViaWhisper(wavData: segment.wavData, config: config)
+            } catch let err as CloudEngineError {
+                // Auto-fallback when user's relay does not implement /v1/audio/transcriptions (404/405)
+                if case .httpError(let code, _) = err, (code == 404 || code == 405) {
+                    onEvent?(.statusNotice("当前中转站不支持 Whisper 接口，已自动切换为「苹果流式听写 + 云端流式翻译」"))
+                    try? await startContinuousSpeech()
+                    transcript = try await AppleSpeechTranscriber.transcribe(
+                        samples: segment.samples,
+                        sampleRate: segment.sampleRate,
+                        language: config.sourceLanguage
+                    )
+                } else {
+                    throw err
                 }
             }
 
@@ -741,24 +897,41 @@ final class OpenAICompatibleEngine: CloudTranslationEngine, @unchecked Sendable 
                 return
             }
 
-            let entryID = UUID()
+            await runStreamingTranslation(entryID: UUID(), original: cleanedTranscript, config: config, context: context)
+        } catch {
+            if !isStopped {
+                onEvent?(.error(error.localizedDescription))
+            }
+        }
+    }
+
+    private func runStreamingTranslation(entryID: UUID, original: String, config: AppConfig, context: [String]) async {
+        do {
             if config.showBilingual {
-                onEvent?(.partialUpdate(id: entryID, original: cleanedTranscript, translated: "翻译中..."))
+                onEvent?(.partialUpdate(id: entryID, original: original, translated: "翻译中..."))
             }
 
-            let translated = try await translateText(cleanedTranscript, config: config, context: context)
+            let translated = try await translateTextStreaming(
+                original,
+                config: config,
+                context: context
+            ) { [weak self] partialChinese in
+                guard let self, !self.isStopped else { return }
+                self.onEvent?(.partialUpdate(id: entryID, original: original, translated: partialChinese))
+            }
+
             let cleanedTranslated = translated.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !cleanedTranslated.isEmpty else { return }
 
             workerQueue.async { [weak self] in
                 guard let self else { return }
-                self.recentContext.append("\(cleanedTranscript) -> \(cleanedTranslated)")
+                self.recentContext.append("\(original) -> \(cleanedTranslated)")
                 if self.recentContext.count > 3 {
                     self.recentContext.removeFirst(self.recentContext.count - 3)
                 }
             }
 
-            onEvent?(.completedEntry(id: entryID, original: cleanedTranscript, translated: cleanedTranslated))
+            onEvent?(.completedEntry(id: entryID, original: original, translated: cleanedTranslated))
         } catch {
             if !isStopped {
                 onEvent?(.error(error.localizedDescription))
@@ -818,7 +991,13 @@ final class OpenAICompatibleEngine: CloudTranslationEngine, @unchecked Sendable 
         return String(data: data, encoding: .utf8) ?? ""
     }
 
-    private func translateText(_ text: String, config: AppConfig, context: [String]) async throws -> String {
+    /// Streams Chinese translation token-by-token via SSE (`stream: true`) to minimize perceived latency.
+    private func translateTextStreaming(
+        _ text: String,
+        config: AppConfig,
+        context: [String],
+        onPartial: @escaping (String) -> Void
+    ) async throws -> String {
         var base = config.effectiveBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         while base.hasSuffix("/") { base.removeLast() }
         let endpoint = base.hasSuffix("/chat/completions") ? base : "\(base)/chat/completions"
@@ -826,9 +1005,9 @@ final class OpenAICompatibleEngine: CloudTranslationEngine, @unchecked Sendable 
             throw CloudEngineError.invalidURL(endpoint)
         }
 
-        // Omit `temperature` so reasoning models (gpt-5/gpt-6/o-series) and chat models both work smoothly
         let payload: [String: Any] = [
             "model": config.effectiveModel,
+            "stream": true,
             "messages": [
                 ["role": "system", "content": config.buildTranslationSystemPrompt(recentContext: context)],
                 ["role": "user", "content": text]
@@ -837,27 +1016,63 @@ final class OpenAICompatibleEngine: CloudTranslationEngine, @unchecked Sendable 
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 20
+        request.timeoutInterval = 25
         request.setValue("Bearer \(config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw CloudEngineError.malformedResponse("无效的翻译响应")
         }
-        guard (200...299).contains(http.statusCode) else {
-            throw CloudEngineError.httpError(http.statusCode, String(data: data, encoding: .utf8) ?? "")
+
+        if !(200...299).contains(http.statusCode) {
+            var errData = Data()
+            for try await b in bytes {
+                errData.append(b)
+                if errData.count > 512 { break }
+            }
+            throw CloudEngineError.httpError(http.statusCode, String(data: errData, encoding: .utf8) ?? "")
         }
 
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let choices = obj["choices"] as? [[String: Any]],
-              let message = choices.first?["message"] as? [String: Any],
-              let content = message["content"] as? String else {
+        let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        // Fallback if a relay ignores `stream: true` and returns plain JSON
+        if contentType.contains("application/json") && !contentType.contains("event-stream") {
+            var fullData = Data()
+            for try await b in bytes { fullData.append(b) }
+            if let obj = try? JSONSerialization.jsonObject(with: fullData) as? [String: Any],
+               let choices = obj["choices"] as? [[String: Any]],
+               let message = choices.first?["message"] as? [String: Any],
+               let content = message["content"] as? String {
+                return content
+            }
             throw CloudEngineError.malformedResponse("未在返回中找到翻译内容")
         }
 
-        return content
+        var accumulated = ""
+        for try await line in bytes.lines {
+            if isStopped { break }
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.hasPrefix("data:") else { continue }
+            let payloadStr = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+            if payloadStr == "[DONE]" { break }
+            guard let data = payloadStr.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let choices = obj["choices"] as? [[String: Any]],
+                  let delta = choices.first?["delta"] as? [String: Any],
+                  let piece = delta["content"] as? String,
+                  !piece.isEmpty else {
+                continue
+            }
+            accumulated += piece
+            let live = accumulated.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !live.isEmpty {
+                onPartial(live)
+            }
+        }
+
+        return accumulated
     }
 
     private static func isLikelyHallucination(_ text: String) -> Bool {
@@ -882,6 +1097,9 @@ enum CloudConnectionTester {
         while base.hasSuffix("/") { base.removeLast() }
 
         switch config.provider {
+        case .localApple:
+            return .success("苹果纯本地极速模式不需要 API Key，可直接开始实时翻译。")
+
         case .geminiAudio:
             let model = config.effectiveModel
             guard let url = URL(string: "\(base)/v1beta/models/\(model):generateContent?key=\(key)") else {

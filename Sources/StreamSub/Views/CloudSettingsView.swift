@@ -5,187 +5,40 @@ struct CloudSettingsView: View {
     @State private var showAPIKey = false
     @State private var showSTTKey = false
 
+    private let gridColumns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                // Provider cards
+                // 4 Engine cards in a clean 2x2 grid
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("选择云端翻译引擎")
+                    Text("选择翻译引擎（可随时一键切换本地极速或云端精翻）")
                         .font(.system(size: 14, weight: .semibold))
 
-                    HStack(spacing: 12) {
+                    LazyVGrid(columns: gridColumns, spacing: 12) {
                         ForEach(CloudProvider.allCases) { provider in
                             providerCard(provider)
                         }
                     }
                 }
 
-                // Credentials & Endpoint Card
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Label("接口与密钥配置", systemImage: "key.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                        Spacer()
-                        Button {
-                            Task { await coordinator.testCloudConnection() }
-                        } label: {
-                            if coordinator.isTestingConnection {
-                                HStack(spacing: 6) {
-                                    ProgressView().controlSize(.small)
-                                    Text("测试中...")
-                                }
-                            } else {
-                                Label("测试连接", systemImage: "bolt.horizontal.circle")
-                            }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .disabled(coordinator.isTestingConnection)
-                    }
-
-                    if let msg = coordinator.connectionTestMessage, let ok = coordinator.connectionTestSucceeded {
-                        HStack(spacing: 8) {
-                            Image(systemName: ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                                .foregroundStyle(ok ? .green : .red)
-                            Text(msg)
-                                .font(.system(size: 12))
-                                .textSelection(.enabled)
-                        }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            (ok ? Color.green : Color.red).opacity(0.1),
-                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        )
-                    }
-
-                    // API Key
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("API Key")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                        HStack(spacing: 8) {
-                            Group {
-                                if showAPIKey {
-                                    TextField("填入你的 API Key（如 sk-... 或 AIza...）", text: $coordinator.config.apiKey)
-                                } else {
-                                    SecureField("填入你的 API Key（如 sk-... 或 AIza...）", text: $coordinator.config.apiKey)
-                                }
-                            }
-                            .textFieldStyle(.roundedBorder)
-
-                            Button {
-                                showAPIKey.toggle()
-                            } label: {
-                                Image(systemName: showAPIKey ? "eye.slash" : "eye")
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.regular)
-                        }
-                    }
-
-                    // Base URL + Model
-                    HStack(spacing: 14) {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("接口地址 Base URL（留空使用官方默认）")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                            TextField(coordinator.config.provider.defaultBaseURL, text: $coordinator.config.baseURL)
-                                .textFieldStyle(.roundedBorder)
-                        }
-
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("模型名称（留空使用默认）")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                            TextField(coordinator.config.provider.defaultModel, text: $coordinator.config.model)
-                                .textFieldStyle(.roundedBorder)
-                        }
-                    }
-
-                    // Suggested model quick-pick chips
-                    HStack(spacing: 6) {
-                        Text("常用模型：")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                        ForEach(coordinator.config.provider.suggestedModels, id: \.self) { m in
-                            Button(m) {
-                                coordinator.config.model = m
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
-                        }
-                    }
-
-                    // Extra STT settings for OpenAI-compatible split mode
-                    if coordinator.config.provider == .openAICompatible {
-                        Divider()
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("语音听写方式（先听出原文，再发给上面的云端模型翻译）")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.secondary)
-
-                            Picker("", selection: $coordinator.config.transcriptionBackend) {
-                                ForEach(TranscriptionBackend.allCases) { backend in
-                                    Text(backend.displayName).tag(backend)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-
-                            if coordinator.config.transcriptionBackend == .appleNative {
-                                Text("使用 Mac 系统自带语音识别把直播声音转成文字（免费、无需中转站支持 Whisper），再把文字发给你的云端模型实时翻译成中文。")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(.secondary)
-                            } else {
-                                HStack(spacing: 14) {
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        Text("听写模型 (Whisper)")
-                                            .font(.system(size: 11.5))
-                                            .foregroundStyle(.secondary)
-                                        TextField("gpt-4o-mini-transcribe", text: $coordinator.config.transcriptionModel)
-                                            .textFieldStyle(.roundedBorder)
-                                    }
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        Text("听写 Base URL（可选，如 Groq）")
-                                            .font(.system(size: 11.5))
-                                            .foregroundStyle(.secondary)
-                                        TextField("留空同主接口", text: $coordinator.config.transcriptionBaseURL)
-                                            .textFieldStyle(.roundedBorder)
-                                    }
-                                }
-
-                                HStack(spacing: 8) {
-                                    Group {
-                                        if showSTTKey {
-                                            TextField("听写专用 API Key（可选，留空同主 Key）", text: $coordinator.config.transcriptionAPIKey)
-                                        } else {
-                                            SecureField("听写专用 API Key（可选，留空同主 Key）", text: $coordinator.config.transcriptionAPIKey)
-                                        }
-                                    }
-                                    .textFieldStyle(.roundedBorder)
-                                    Button {
-                                        showSTTKey.toggle()
-                                    } label: {
-                                        Image(systemName: showSTTKey ? "eye.slash" : "eye")
-                                    }
-                                    .buttonStyle(.bordered)
-                                }
-                            }
-                        }
-                    }
+                // Engine-specific configuration card
+                if coordinator.config.provider == .localApple {
+                    localAppleCard
+                } else {
+                    cloudCredentialsCard
                 }
-                .padding(16)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-                )
 
                 // Language & Gaming Context Card
                 VStack(alignment: .leading, spacing: 14) {
-                    Label("语言与游戏场景优化", systemImage: "gamecontroller.fill")
-                        .font(.system(size: 14, weight: .semibold))
+                    Label(
+                        coordinator.config.provider == .localApple ? "语言设置" : "语言与游戏场景优化",
+                        systemImage: coordinator.config.provider == .localApple ? "globe" : "gamecontroller.fill"
+                    )
+                    .font(.system(size: 14, weight: .semibold))
 
                     HStack(spacing: 16) {
                         VStack(alignment: .leading, spacing: 5) {
@@ -212,28 +65,32 @@ struct CloudSettingsView: View {
                             .labelsHidden()
                         }
 
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("游戏类型（懂黑话）")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                            Picker("", selection: $coordinator.config.gamePreset) {
-                                ForEach(GamePreset.allCases) { preset in
-                                    Text(preset.displayName).tag(preset)
+                        if coordinator.config.provider.requiresAPIKey {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("游戏类型（懂黑话）")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                Picker("", selection: $coordinator.config.gamePreset) {
+                                    ForEach(GamePreset.allCases) { preset in
+                                        Text(preset.displayName).tag(preset)
+                                    }
                                 }
+                                .labelsHidden()
                             }
-                            .labelsHidden()
                         }
                     }
 
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("自定义游戏专有名词 / 主播常用词（可选，逗号隔开）")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                        TextField("例如：Jett=捷风, AWP=大狙, Roshan=肉山", text: $coordinator.config.customGlossary)
-                            .textFieldStyle(.roundedBorder)
+                    if coordinator.config.provider.requiresAPIKey {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("自定义游戏专有名词 / 主播常用词（可选，逗号隔开）")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            TextField("例如：Jett=捷风, AWP=大狙, Roshan=肉山", text: $coordinator.config.customGlossary)
+                                .textFieldStyle(.roundedBorder)
+                        }
                     }
 
-                    if coordinator.config.provider != .openAIRealtime {
+                    if needsChunkTuning {
                         Divider()
                         HStack(spacing: 24) {
                             VStack(alignment: .leading, spacing: 4) {
@@ -273,15 +130,261 @@ struct CloudSettingsView: View {
         }
     }
 
+    private var needsChunkTuning: Bool {
+        switch coordinator.config.provider {
+        case .geminiAudio:
+            return true
+        case .openAICompatible:
+            return coordinator.config.transcriptionBackend == .cloudWhisper
+        case .localApple, .openAIRealtime:
+            return false
+        }
+    }
+
+    // MARK: - Local Apple On-Device Card
+
+    private var localAppleCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("苹果本地极速引擎（免 API Key · 0 元）", systemImage: "bolt.shield.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                Spacer()
+                Button {
+                    Task { await coordinator.prepareLocalLanguagePack() }
+                } label: {
+                    if coordinator.appleTranslationBridge.packStatus == .preparing {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("准备中...")
+                        }
+                    } else {
+                        Label(
+                            coordinator.appleTranslationBridge.packStatus == .installed ? "已就绪 · 重新验证" : "下载 / 准备本地语言包",
+                            systemImage: "arrow.down.circle"
+                        )
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(coordinator.appleTranslationBridge.packStatus == .installed ? .green : .accentColor)
+                .controlSize(.small)
+                .disabled(coordinator.appleTranslationBridge.packStatus == .preparing)
+            }
+
+            HStack(spacing: 10) {
+                Image(systemName: packStatusIcon)
+                    .font(.system(size: 16))
+                    .foregroundStyle(packStatusColor)
+                Text(coordinator.appleTranslationBridge.packStatus.label)
+                    .font(.system(size: 12.5, weight: .medium))
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(packStatusColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+            Text("原理：主播一开口，Mac 本地流式语音识别立刻逐词出原文，同时交给 Apple Silicon 芯片上的本地翻译引擎在 ~0.05 秒内实时刷新中文。首次使用如果系统提示下载翻译语言包（约 100MB），点「下载」即可，之后完全离线秒出字幕。")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+        }
+        .padding(16)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private var packStatusIcon: String {
+        switch coordinator.appleTranslationBridge.packStatus {
+        case .installed: return "checkmark.seal.fill"
+        case .downloadable, .unknown: return "arrow.down.doc.fill"
+        case .preparing: return "clock.arrow.circlepath"
+        case .unsupported, .error: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    private var packStatusColor: Color {
+        switch coordinator.appleTranslationBridge.packStatus {
+        case .installed: return .green
+        case .downloadable, .unknown, .preparing: return .accentColor
+        case .unsupported, .error: return .orange
+        }
+    }
+
+    // MARK: - Cloud Credentials Card
+
+    private var cloudCredentialsCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("接口与密钥配置", systemImage: "key.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                Spacer()
+                Button {
+                    Task { await coordinator.testCloudConnection() }
+                } label: {
+                    if coordinator.isTestingConnection {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("测试中...")
+                        }
+                    } else {
+                        Label("测试连接", systemImage: "bolt.horizontal.circle")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(coordinator.isTestingConnection)
+            }
+
+            if let msg = coordinator.connectionTestMessage, let ok = coordinator.connectionTestSucceeded {
+                HStack(spacing: 8) {
+                    Image(systemName: ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                        .foregroundStyle(ok ? .green : .red)
+                    Text(msg)
+                        .font(.system(size: 12))
+                        .textSelection(.enabled)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    (ok ? Color.green : Color.red).opacity(0.1),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+            }
+
+            // API Key
+            VStack(alignment: .leading, spacing: 5) {
+                Text("API Key")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Group {
+                        if showAPIKey {
+                            TextField("填入你的 API Key（如 sk-... 或 AIza...）", text: $coordinator.config.apiKey)
+                        } else {
+                            SecureField("填入你的 API Key（如 sk-... 或 AIza...）", text: $coordinator.config.apiKey)
+                        }
+                    }
+                    .textFieldStyle(.roundedBorder)
+
+                    Button {
+                        showAPIKey.toggle()
+                    } label: {
+                        Image(systemName: showAPIKey ? "eye.slash" : "eye")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                }
+            }
+
+            // Base URL + Model
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("接口地址 Base URL（留空使用官方默认）")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    TextField(coordinator.config.provider.defaultBaseURL, text: $coordinator.config.baseURL)
+                        .textFieldStyle(.roundedBorder)
+                }
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("模型名称（留空使用默认）")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    TextField(coordinator.config.provider.defaultModel, text: $coordinator.config.model)
+                        .textFieldStyle(.roundedBorder)
+                }
+            }
+
+            // Suggested model quick-pick chips
+            if !coordinator.config.provider.suggestedModels.isEmpty {
+                HStack(spacing: 6) {
+                    Text("常用模型：")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    ForEach(coordinator.config.provider.suggestedModels, id: \.self) { m in
+                        Button(m) {
+                            coordinator.config.model = m
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                }
+            }
+
+            // Extra STT settings for OpenAI-compatible split mode
+            if coordinator.config.provider == .openAICompatible {
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("语音听写方式（先听出原文，再流式发给上面的云端模型翻译）")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+
+                    Picker("", selection: $coordinator.config.transcriptionBackend) {
+                        ForEach(TranscriptionBackend.allCases) { backend in
+                            Text(backend.displayName).tag(backend)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+
+                    if coordinator.config.transcriptionBackend == .appleNative {
+                        Text("已升级为「流式实时听写 + 云端流式吐字」，不用干等 3.5 秒，主播说完一句停顿 0.6 秒立刻流式翻出中文。建议搭配响应快的非思考模型延迟更低。")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        HStack(spacing: 14) {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("听写模型 (Whisper)")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                                TextField("gpt-4o-mini-transcribe", text: $coordinator.config.transcriptionModel)
+                                    .textFieldStyle(.roundedBorder)
+                            }
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("听写 Base URL（可选，如 Groq）")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                                TextField("留空同主接口", text: $coordinator.config.transcriptionBaseURL)
+                                    .textFieldStyle(.roundedBorder)
+                            }
+                        }
+
+                        HStack(spacing: 8) {
+                            Group {
+                                if showSTTKey {
+                                    TextField("听写专用 API Key（可选，留空同主 Key）", text: $coordinator.config.transcriptionAPIKey)
+                                } else {
+                                    SecureField("听写专用 API Key（可选，留空同主 Key）", text: $coordinator.config.transcriptionAPIKey)
+                                }
+                            }
+                            .textFieldStyle(.roundedBorder)
+                            Button {
+                                showSTTKey.toggle()
+                            } label: {
+                                Image(systemName: showSTTKey ? "eye.slash" : "eye")
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
     private func providerCard(_ provider: CloudProvider) -> some View {
         let selected = coordinator.config.provider == provider
+        let isLocal = provider == .localApple
         return Button {
             coordinator.config.provider = provider
-            coordinator.config.baseURL = ""
-            coordinator.config.model = ""
             coordinator.connectionTestMessage = nil
         } label: {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 7) {
                 HStack {
                     Text(provider.displayName)
                         .font(.system(size: 13, weight: .bold))
@@ -289,13 +392,15 @@ struct CloudSettingsView: View {
                     Spacer()
                     Text(provider.badge)
                         .font(.system(size: 10, weight: .semibold))
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(
-                            selected ? Color.accentColor : Color.primary.opacity(0.08),
+                            selected
+                                ? (isLocal ? Color.green : Color.accentColor)
+                                : (isLocal ? Color.green.opacity(0.16) : Color.primary.opacity(0.08)),
                             in: Capsule()
                         )
-                        .foregroundStyle(selected ? .white : .secondary)
+                        .foregroundStyle(selected ? .white : (isLocal ? .green : .secondary))
                 }
 
                 Text(provider.summary)
@@ -304,15 +409,22 @@ struct CloudSettingsView: View {
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 74, alignment: .topLeading)
             .padding(12)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(selected ? Color.accentColor.opacity(0.11) : Color(nsColor: .controlBackgroundColor))
+                    .fill(
+                        selected
+                            ? (isLocal ? Color.green.opacity(0.11) : Color.accentColor.opacity(0.11))
+                            : Color(nsColor: .controlBackgroundColor)
+                    )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.09), lineWidth: selected ? 1.5 : 1)
+                    .strokeBorder(
+                        selected ? (isLocal ? Color.green : Color.accentColor) : Color.primary.opacity(0.09),
+                        lineWidth: selected ? 1.5 : 1
+                    )
             )
         }
         .buttonStyle(.plain)

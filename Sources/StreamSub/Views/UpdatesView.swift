@@ -30,7 +30,7 @@ struct UpdatesView: View {
                                     .background(Color.accentColor.opacity(0.14), in: Capsule())
                                     .foregroundStyle(Color.accentColor)
                             }
-                            Text("macOS 游戏直播实时翻译悬浮字幕 · 纯云端极速版")
+                            Text("macOS 游戏直播实时翻译悬浮字幕 · 本地 0.5 秒极速 + 云端精翻")
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(.secondary)
                         }

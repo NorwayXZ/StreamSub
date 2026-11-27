@@ -11,6 +11,14 @@ final class StreamSubCoordinator: ObservableObject {
             ConfigStore.save(config)
             activeEngine?.updateConfig(config)
             overlayController.applyConfig(config)
+            if oldValue.sourceLanguage != config.sourceLanguage || oldValue.targetLanguage != config.targetLanguage {
+                Task {
+                    await appleTranslationBridge.refreshAvailability(
+                        source: config.sourceLanguage,
+                        target: config.targetLanguage
+                    )
+                }
+            }
         }
     }
 
@@ -31,6 +39,7 @@ final class StreamSubCoordinator: ObservableObject {
     @Published var connectionTestSucceeded: Bool? = nil
 
     let updater = AppUpdater()
+    let appleTranslationBridge = AppleTranslationBridge()
 
     private let audioCapture = SystemAudioCapture()
     private var activeEngine: CloudTranslationEngine?
@@ -39,19 +48,27 @@ final class StreamSubCoordinator: ObservableObject {
     private var fadeTask: Task<Void, Never>?
     private var lastSubtitleUpdateAt: Date = .distantPast
     private var updaterCancellable: AnyCancellable?
+    private var bridgeCancellable: AnyCancellable?
 
     init() {
         isLoadingConfig = true
         self.config = ConfigStore.load()
         isLoadingConfig = false
 
-        // Forward updater objectWillChange so views observing coordinator refresh update button state
+        // Forward nested ObservableObjects so views refresh immediately
         updaterCancellable = updater.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+        bridgeCancellable = appleTranslationBridge.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
 
         Task {
             await refreshRunningApps()
+            await appleTranslationBridge.refreshAvailability(
+                source: config.sourceLanguage,
+                target: config.targetLanguage
+            )
             if config.autoCheckUpdates {
                 await updater.checkForUpdates(repo: config.githubRepo, silent: true)
             }
@@ -70,11 +87,13 @@ final class StreamSubCoordinator: ObservableObject {
 
     func startTranslation() async {
         guard !runState.isActive else { return }
-        let trimmedKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedKey.isEmpty else {
-            runState = .error("请先在「云端接口」页面填入 API Key。")
-            selectedTab = .cloud
-            return
+        if config.provider.requiresAPIKey {
+            let trimmedKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedKey.isEmpty else {
+                runState = .error("请先在「翻译引擎」页面填入 API Key，或切换为免费的「苹果纯本地极速」模式。")
+                selectedTab = .cloud
+                return
+            }
         }
 
         statusNotice = nil
@@ -86,6 +105,8 @@ final class StreamSubCoordinator: ObservableObject {
 
         let engine: CloudTranslationEngine
         switch config.provider {
+        case .localApple:
+            engine = LocalAppleTranslationEngine(bridge: appleTranslationBridge)
         case .openAIRealtime:
             engine = OpenAIRealtimeEngine()
         case .geminiAudio:
@@ -342,6 +363,18 @@ final class StreamSubCoordinator: ObservableObject {
         runningApps = apps
         if config.selectedAppBundleID.isEmpty, let first = apps.first {
             config.selectedAppBundleID = first.bundleID
+        }
+    }
+
+    func prepareLocalLanguagePack() async {
+        do {
+            try await appleTranslationBridge.prepare(
+                source: config.sourceLanguage,
+                target: config.targetLanguage
+            )
+            statusNotice = "苹果离线翻译语言包已就绪，可以直接体验 0.5 秒极速本地翻译！"
+        } catch {
+            statusNotice = "准备本地语言包失败：\(error.localizedDescription)"
         }
     }
 

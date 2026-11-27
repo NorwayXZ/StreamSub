@@ -12,7 +12,7 @@ enum AppTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .live: return "实时翻译"
-        case .cloud: return "云端接口"
+        case .cloud: return "翻译引擎"
         case .style: return "字幕外观"
         case .updates: return "更新与关于"
         }
@@ -21,7 +21,7 @@ enum AppTab: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .live: return "waveform.badge.mic"
-        case .cloud: return "cloud.fill"
+        case .cloud: return "cpu.fill"
         case .style: return "captions.bubble.fill"
         case .updates: return "arrow.triangle.2.circlepath.circle.fill"
         }
@@ -29,41 +29,51 @@ enum AppTab: String, CaseIterable, Identifiable {
 }
 
 enum CloudProvider: String, Codable, CaseIterable, Identifiable {
+    case localApple = "local_apple"
     case openAIRealtime = "openai_realtime"
     case geminiAudio = "gemini_audio"
     case openAICompatible = "openai_compatible"
 
     var id: String { rawValue }
 
+    var requiresAPIKey: Bool {
+        self != .localApple
+    }
+
     var displayName: String {
         switch self {
-        case .openAIRealtime: return "OpenAI 极速实时流"
-        case .geminiAudio: return "Google Gemini 直译"
-        case .openAICompatible: return "OpenAI 兼容接口"
+        case .localApple: return "苹果纯本地极速"
+        case .openAIRealtime: return "OpenAI 实时流"
+        case .geminiAudio: return "Gemini 直译"
+        case .openAICompatible: return "OpenAI 兼容中转"
         }
     }
 
     var badge: String {
         switch self {
-        case .openAIRealtime: return "最低延迟"
-        case .geminiAudio: return "性价比高"
-        case .openAICompatible: return "通用中转"
+        case .localApple: return "0.5秒 · 免费"
+        case .openAIRealtime: return "云端最快"
+        case .geminiAudio: return "懂游戏梗"
+        case .openAICompatible: return "通用流式"
         }
     }
 
     var summary: String {
         switch self {
+        case .localApple:
+            return "Mac 本地流式听写 + 苹果离线秒译，0 元免 Key，边说边出中文，延迟不到 1 秒。"
         case .openAIRealtime:
-            return "WebSocket 实时流式传输，边听边吐中文字幕，延迟通常不到 1 秒。"
+            return "WebSocket 实时流式传输，边听边吐中文字幕，延迟约 1 秒。"
         case .geminiAudio:
-            return "直接把分段语音发给 Gemini 理解并翻译，懂游戏梗，费用非常低。"
+            return "直接把分段语音发给 Gemini 理解并翻译，懂游戏黑话，费用极低。"
         case .openAICompatible:
-            return "支持任意中转站、Groq、DeepSeek 等兼容接口（听写 + 翻译两步组合）。"
+            return "支持任意中转站（如 sub2api / DeepSeek），本地流式听写 + 云端流式吐字翻译。"
         }
     }
 
     var defaultBaseURL: String {
         switch self {
+        case .localApple: return ""
         case .openAIRealtime: return "https://api.openai.com/v1"
         case .geminiAudio: return "https://generativelanguage.googleapis.com"
         case .openAICompatible: return "https://api.openai.com/v1"
@@ -72,6 +82,7 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
 
     var defaultModel: String {
         switch self {
+        case .localApple: return "Apple On-Device"
         case .openAIRealtime: return "gpt-realtime-mini"
         case .geminiAudio: return "gemini-2.5-flash"
         case .openAICompatible: return "gpt-4o-mini"
@@ -80,6 +91,8 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
 
     var suggestedModels: [String] {
         switch self {
+        case .localApple:
+            return []
         case .openAIRealtime:
             return ["gpt-realtime-mini", "gpt-realtime", "gpt-4o-mini-realtime-preview", "gpt-4o-realtime-preview"]
         case .geminiAudio:

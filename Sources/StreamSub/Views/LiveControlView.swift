@@ -201,18 +201,33 @@ struct LiveControlView: View {
                             Text("3 步开始看国外游戏直播")
                                 .font(.system(size: 14, weight: .semibold))
                             HStack(spacing: 18) {
-                                quickStepBadge(num: "1", text: "去「云端接口」贴 API Key")
+                                quickStepBadge(
+                                    num: "1",
+                                    text: coordinator.config.provider == .localApple
+                                        ? "已选纯本地极速（免 Key）"
+                                        : "在「翻译引擎」选本地或填 Key"
+                                )
                                 quickStepBadge(num: "2", text: "把悬浮字幕拖到直播画面上")
                                 quickStepBadge(num: "3", text: "点右上角「开始实时翻译」")
                             }
-                            if coordinator.config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                Button("去填写云端 API Key") {
-                                    coordinator.selectedTab = .cloud
+                            HStack(spacing: 10) {
+                                if coordinator.config.provider != .localApple {
+                                    Button("一键切到 0.5 秒纯本地极速模式") {
+                                        coordinator.config.provider = .localApple
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(.green)
+                                    .controlSize(.small)
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
-                                .padding(.top, 4)
+                                if coordinator.config.provider.requiresAPIKey && coordinator.config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    Button("去填写云端 API Key") {
+                                        coordinator.selectedTab = .cloud
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
                             }
+                            .padding(.top, 4)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 36)

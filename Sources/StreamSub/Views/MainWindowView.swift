@@ -1,4 +1,5 @@
 import SwiftUI
+import Translation
 
 struct MainWindowView: View {
     @ObservedObject var coordinator: StreamSubCoordinator
@@ -27,6 +28,9 @@ struct MainWindowView: View {
             .background(Color(nsColor: .windowBackgroundColor))
         }
         .frame(minWidth: 860, minHeight: 580)
+        .translationTask(coordinator.appleTranslationBridge.sessionConfig) { session in
+            await coordinator.appleTranslationBridge.runSessionLoop(session)
+        }
     }
 
     // MARK: - Left Sidebar
