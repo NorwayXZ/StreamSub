@@ -341,7 +341,7 @@ struct CloudSettingsView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "waveform.circle.fill")
                         .foregroundStyle(.orange)
-                    Text("阿里云百炼通义同传（默认北京节点免代理，新加坡节点可改地址为 dashscope-intl.aliyuncs.com）。")
+                    Text("阿里云百炼通义同传：留空默认最新旗舰 qwen3.8-livetranslate-flash-realtime（免代理、边说边译、仅出文字更省钱）。")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                     Spacer()

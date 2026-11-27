@@ -435,23 +435,20 @@ final class AlibabaLiveTranslateEngine: CloudTranslationEngine, @unchecked Senda
     private func sendSessionUpdate(task: URLSessionWebSocketTask, model: String, textOnly: Bool) async throws {
         let isLiveTranslate = model.lowercased().contains("livetranslate")
         let targetCode = Self.dashScopeTargetCode(for: config.targetLanguage)
+        let mods = textOnly ? ["text"] : ["text", "audio"]
 
         var sessionObj: [String: Any] = [
-            "modalities": textOnly ? ["text"] : ["text", "audio"],
-            "input_audio_format": "pcm16"
+            "output_modalities": mods,
+            "modalities": mods,
+            "input_audio_format": "pcm"
         ]
 
         if isLiveTranslate {
             sessionObj["translation"] = [
-                "target_language": targetCode
+                "language": targetCode
             ]
-            if config.sourceLanguage != .auto {
-                sessionObj["input_audio_transcription"] = [
-                    "language": config.sourceLanguage.rawValue
-                ]
-            }
             if !textOnly {
-                sessionObj["voice"] = "Cherry"
+                sessionObj["voice"] = "Tina"
             }
         } else {
             // Qwen-Omni-Realtime general multimodal model
@@ -538,14 +535,20 @@ final class AlibabaLiveTranslateEngine: CloudTranslationEngine, @unchecked Senda
 
     private func handleServerMessage(_ text: String, task: URLSessionWebSocketTask) async {
         guard let data = text.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let type = json["type"] as? String else {
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return
         }
 
+        // DashScope top-level error payload (e.g. {"code":"InvalidParameter","message":"Model not exist."})
+        if let code = json["code"] as? String, let msg = json["message"] as? String {
+            onEvent?(.error("阿里云通义同传报错 (\(code))：\(msg)"))
+            return
+        }
+
+        guard let type = json["type"] as? String else { return }
+
         switch type {
         case "session.created":
-            // Allow audio streaming right after session.updated (or created if server skips updated)
             break
 
         case "session.updated":
@@ -580,7 +583,8 @@ final class AlibabaLiveTranslateEngine: CloudTranslationEngine, @unchecked Senda
                 }
             }
 
-        case "response.text.done", "response.output_text.done",
+        case "response.inference_unit_finished",
+             "response.text.done", "response.output_text.done",
              "response.audio_transcript.done", "response.output_audio_transcript.done":
             let remaining = activeTranslatedText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !remaining.isEmpty {
@@ -688,44 +692,54 @@ final class AlibabaLiveTranslateEngine: CloudTranslationEngine, @unchecked Senda
                 urlSession.invalidateAndCancel()
             }
 
+            // Wait for session.created first, then send session.update and verify session.updated
+            func receiveTextWithTimeout() async throws -> String {
+                let msg = try await withThrowingTaskGroup(of: URLSessionWebSocketTask.Message.self) { group in
+                    group.addTask { try await task.receive() }
+                    group.addTask {
+                        try await Task.sleep(nanoseconds: 8_000_000_000)
+                        throw CloudEngineError.malformedResponse("连接阿里云百炼超时，请检查网络或 API Key。")
+                    }
+                    let res = try await group.next()!
+                    group.cancelAll()
+                    return res
+                }
+                switch msg {
+                case .string(let s): return s
+                case .data(let d): return String(data: d, encoding: .utf8) ?? ""
+                @unknown default: return ""
+                }
+            }
+
+            _ = try await receiveTextWithTimeout() // session.created
+
+            var sess: [String: Any] = [
+                "output_modalities": ["text"],
+                "modalities": ["text"],
+                "input_audio_format": "pcm"
+            ]
+            if model.lowercased().contains("livetranslate") {
+                sess["translation"] = ["language": dashScopeTargetCode(for: config.targetLanguage)]
+            }
             let sessionPayload: [String: Any] = [
                 "event_id": "evt_test",
                 "type": "session.update",
-                "session": [
-                    "modalities": ["text"],
-                    "input_audio_format": "pcm16",
-                    "translation": [
-                        "target_language": dashScopeTargetCode(for: config.targetLanguage)
-                    ]
-                ]
+                "session": sess
             ]
             let pData = try JSONSerialization.data(withJSONObject: sessionPayload)
             try await task.send(.string(String(data: pData, encoding: .utf8)!))
 
-            let msg = try await withThrowingTaskGroup(of: URLSessionWebSocketTask.Message.self) { group in
-                group.addTask { try await task.receive() }
-                group.addTask {
-                    try await Task.sleep(nanoseconds: 8_000_000_000)
-                    throw CloudEngineError.malformedResponse("连接阿里云百炼超时，请检查网络或 API Key。")
+            let reply = try await receiveTextWithTimeout()
+            if let d = reply.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                if let code = obj["code"] as? String, let msgStr = obj["message"] as? String {
+                    return .failure(CloudEngineError.malformedResponse("阿里云返回错误 (\(code))：\(msgStr)"))
                 }
-                let res = try await group.next()!
-                group.cancelAll()
-                return res
-            }
-
-            let text: String
-            switch msg {
-            case .string(let s): text = s
-            case .data(let d): text = String(data: d, encoding: .utf8) ?? ""
-            @unknown default: text = ""
-            }
-
-            if let d = text.data(using: .utf8),
-               let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-               let type = obj["type"] as? String, type == "error",
-               let err = obj["error"] as? [String: Any],
-               let msgStr = err["message"] as? String {
-                return .failure(CloudEngineError.malformedResponse("阿里云返回错误：\(msgStr)"))
+                if let type = obj["type"] as? String, type == "error",
+                   let err = obj["error"] as? [String: Any],
+                   let msgStr = err["message"] as? String {
+                    return .failure(CloudEngineError.malformedResponse("阿里云返回错误：\(msgStr)"))
+                }
             }
 
             return .success("连接成功！阿里云百炼通义同传已打通（模型：\(model)）。")
