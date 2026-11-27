@@ -61,6 +61,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <string>StreamSub 需要系统录音权限来捕获你电脑上正在播放的游戏直播声音，仅用于实时翻译，不会录制或保存任何画面。</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>StreamSub 可选使用麦克风作为语音测试来源。</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>StreamSub 使用 macOS 自带语音识别将直播里的外语先转为文字，再交给你的云端大模型翻译成中文。</string>
 </dict>
 </plist>
 EOF

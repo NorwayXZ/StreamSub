@@ -90,6 +90,20 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum TranscriptionBackend: String, Codable, CaseIterable, Identifiable {
+    case appleNative = "apple_native"
+    case cloudWhisper = "cloud_whisper"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .appleNative: return "苹果自带听写（免费 · 通用中转站）"
+        case .cloudWhisper: return "云端 Whisper 接口"
+        }
+    }
+}
+
 enum SourceLanguage: String, Codable, CaseIterable, Identifiable {
     case auto = "auto"
     case english = "en"

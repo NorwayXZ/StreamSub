@@ -120,42 +120,58 @@ struct CloudSettingsView: View {
                     // Extra STT settings for OpenAI-compatible split mode
                     if coordinator.config.provider == .openAICompatible {
                         Divider()
-                        Text("语音听写设置（留空则复用上面的地址和 Key）")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("语音听写方式（先听出原文，再发给上面的云端模型翻译）")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
 
-                        HStack(spacing: 14) {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text("听写模型 (Whisper)")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(.secondary)
-                                TextField("gpt-4o-mini-transcribe", text: $coordinator.config.transcriptionModel)
-                                    .textFieldStyle(.roundedBorder)
-                            }
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text("听写 Base URL（可选，如 Groq）")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(.secondary)
-                                TextField("留空同主接口", text: $coordinator.config.transcriptionBaseURL)
-                                    .textFieldStyle(.roundedBorder)
-                            }
-                        }
-
-                        HStack(spacing: 8) {
-                            Group {
-                                if showSTTKey {
-                                    TextField("听写专用 API Key（可选，留空同主 Key）", text: $coordinator.config.transcriptionAPIKey)
-                                } else {
-                                    SecureField("听写专用 API Key（可选，留空同主 Key）", text: $coordinator.config.transcriptionAPIKey)
+                            Picker("", selection: $coordinator.config.transcriptionBackend) {
+                                ForEach(TranscriptionBackend.allCases) { backend in
+                                    Text(backend.displayName).tag(backend)
                                 }
                             }
-                            .textFieldStyle(.roundedBorder)
-                            Button {
-                                showSTTKey.toggle()
-                            } label: {
-                                Image(systemName: showSTTKey ? "eye.slash" : "eye")
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+
+                            if coordinator.config.transcriptionBackend == .appleNative {
+                                Text("使用 Mac 系统自带语音识别把直播声音转成文字（免费、无需中转站支持 Whisper），再把文字发给你的云端模型实时翻译成中文。")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                HStack(spacing: 14) {
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        Text("听写模型 (Whisper)")
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(.secondary)
+                                        TextField("gpt-4o-mini-transcribe", text: $coordinator.config.transcriptionModel)
+                                            .textFieldStyle(.roundedBorder)
+                                    }
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        Text("听写 Base URL（可选，如 Groq）")
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(.secondary)
+                                        TextField("留空同主接口", text: $coordinator.config.transcriptionBaseURL)
+                                            .textFieldStyle(.roundedBorder)
+                                    }
+                                }
+
+                                HStack(spacing: 8) {
+                                    Group {
+                                        if showSTTKey {
+                                            TextField("听写专用 API Key（可选，留空同主 Key）", text: $coordinator.config.transcriptionAPIKey)
+                                        } else {
+                                            SecureField("听写专用 API Key（可选，留空同主 Key）", text: $coordinator.config.transcriptionAPIKey)
+                                        }
+                                    }
+                                    .textFieldStyle(.roundedBorder)
+                                    Button {
+                                        showSTTKey.toggle()
+                                    } label: {
+                                        Image(systemName: showSTTKey ? "eye.slash" : "eye")
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
                             }
-                            .buttonStyle(.bordered)
                         }
                     }
                 }

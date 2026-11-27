@@ -1,4 +1,6 @@
+import AVFoundation
 import Foundation
+import Speech
 
 enum TranslationEngineEvent: Sendable {
     case connected
@@ -493,7 +495,120 @@ final class GeminiAudioEngine: CloudTranslationEngine, @unchecked Sendable {
     }
 }
 
-// MARK: - 3. OpenAI-Compatible Pipeline Engine (STT + Chat Translation, works with any relay/Groq/DeepSeek)
+// MARK: - Apple Native Speech Transcriber (Free, On-Device, Works with Text-Only Relays)
+
+enum AppleSpeechTranscriber {
+    static func ensureAuthorized() async throws {
+        let current = SFSpeechRecognizer.authorizationStatus()
+        switch current {
+        case .authorized:
+            return
+        case .notDetermined:
+            let status: SFSpeechRecognizerAuthorizationStatus = await withCheckedContinuation { cont in
+                SFSpeechRecognizer.requestAuthorization { newStatus in
+                    cont.resume(returning: newStatus)
+                }
+            }
+            guard status == .authorized else {
+                throw CloudEngineError.malformedResponse("未获得「语音识别」权限，请在系统设置 -> 隐私与安全性 -> 语音识别中允许 StreamSub。")
+            }
+        default:
+            throw CloudEngineError.malformedResponse("未获得「语音识别」权限，请在系统设置 -> 隐私与安全性 -> 语音识别中允许 StreamSub。")
+        }
+    }
+
+    static func locale(for lang: SourceLanguage) -> Locale {
+        switch lang {
+        case .auto, .english: return Locale(identifier: "en-US")
+        case .japanese: return Locale(identifier: "ja-JP")
+        case .korean: return Locale(identifier: "ko-KR")
+        }
+    }
+
+    static func transcribe(samples: [Float], sampleRate: Int, language: SourceLanguage) async throws -> String {
+        guard !samples.isEmpty else { return "" }
+        try await ensureAuthorized()
+
+        let loc = locale(for: language)
+        guard let recognizer = SFSpeechRecognizer(locale: loc), recognizer.isAvailable else {
+            throw CloudEngineError.malformedResponse("Mac 系统语音识别当前不可用（语言：\(loc.identifier)）。")
+        }
+
+        guard let format = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: Double(sampleRate),
+            channels: 1,
+            interleaved: false
+        ), let pcmBuffer = AVAudioPCMBuffer(
+            pcmFormat: format,
+            frameCapacity: AVAudioFrameCount(samples.count)
+        ) else {
+            return ""
+        }
+
+        pcmBuffer.frameLength = AVAudioFrameCount(samples.count)
+        if let dst = pcmBuffer.floatChannelData?[0] {
+            samples.withUnsafeBufferPointer { src in
+                if let base = src.baseAddress {
+                    dst.update(from: base, count: samples.count)
+                }
+            }
+        }
+
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = false
+        request.addsPunctuation = true
+        if recognizer.supportsOnDeviceRecognition {
+            request.requiresOnDeviceRecognition = true
+        }
+        request.append(pcmBuffer)
+        request.endAudio()
+
+        return try await withCheckedThrowingContinuation { continuation in
+            let lock = NSLock()
+            var finished = false
+            var taskRef: SFSpeechRecognitionTask?
+
+            func finishOnce(_ result: Result<String, Error>) {
+                lock.lock()
+                if finished {
+                    lock.unlock()
+                    return
+                }
+                finished = true
+                let t = taskRef
+                taskRef = nil
+                lock.unlock()
+                t?.cancel()
+                continuation.resume(with: result)
+            }
+
+            taskRef = recognizer.recognitionTask(with: request) { result, error in
+                if let result, result.isFinal {
+                    finishOnce(.success(result.bestTranscription.formattedString))
+                    return
+                }
+                if let error {
+                    let nsErr = error as NSError
+                    let msg = nsErr.localizedDescription.lowercased()
+                    // Normal when audio clip contains only game SFX / music / no human speech
+                    if nsErr.code == 1110 || nsErr.code == 203 || nsErr.code == 216 || msg.contains("no speech") {
+                        finishOnce(.success(""))
+                    } else {
+                        finishOnce(.failure(error))
+                    }
+                }
+            }
+
+            // Safety timeout so an audio clip never stalls the pipeline
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 6.5) {
+                finishOnce(.success(""))
+            }
+        }
+    }
+}
+
+// MARK: - 3. OpenAI-Compatible Pipeline Engine (Apple STT or Cloud Whisper + Cloud Chat Translation)
 
 final class OpenAICompatibleEngine: CloudTranslationEngine, @unchecked Sendable {
     var preferredSampleRate: Int { 16000 }
@@ -505,6 +620,7 @@ final class OpenAICompatibleEngine: CloudTranslationEngine, @unchecked Sendable 
     private var isStopped = false
     private var recentContext: [String] = []
     private var inFlightCount = 0
+    private var forcedAppleSTTFallback = false
 
     // Common Whisper silence-hallucination phrases to suppress cleanly
     private static let hallucinationBlocklist: Set<String> = [
@@ -531,6 +647,12 @@ final class OpenAICompatibleEngine: CloudTranslationEngine, @unchecked Sendable 
         self.isStopped = false
         self.recentContext = []
         self.inFlightCount = 0
+        self.forcedAppleSTTFallback = false
+
+        if config.transcriptionBackend == .appleNative {
+            try await AppleSpeechTranscriber.ensureAuthorized()
+        }
+
         segmenter.reset()
         segmenter.updateParameters(
             rmsThreshold: Float(config.vadSensitivity),
@@ -541,6 +663,9 @@ final class OpenAICompatibleEngine: CloudTranslationEngine, @unchecked Sendable 
 
     func updateConfig(_ config: AppConfig) {
         self.config = config
+        if config.transcriptionBackend == .appleNative {
+            forcedAppleSTTFallback = false
+        }
         segmenter.updateParameters(
             rmsThreshold: Float(config.vadSensitivity),
             maxChunkSeconds: config.maxChunkSeconds
@@ -559,13 +684,14 @@ final class OpenAICompatibleEngine: CloudTranslationEngine, @unchecked Sendable 
 
             let currentConfig = self.config
             let ctx = self.recentContext
+            let useAppleFallback = self.forcedAppleSTTFallback
             Task { [weak self] in
                 defer {
                     self?.workerQueue.async {
                         self?.inFlightCount = max(0, (self?.inFlightCount ?? 1) - 1)
                     }
                 }
-                await self?.processSegment(segment, config: currentConfig, context: ctx)
+                await self?.processSegment(segment, config: currentConfig, context: ctx, useAppleFallback: useAppleFallback)
             }
         }
     }
@@ -575,16 +701,47 @@ final class OpenAICompatibleEngine: CloudTranslationEngine, @unchecked Sendable 
         segmenter.reset()
     }
 
-    private func processSegment(_ segment: AudioSpeechSegment, config: AppConfig, context: [String]) async {
+    private func processSegment(
+        _ segment: AudioSpeechSegment,
+        config: AppConfig,
+        context: [String],
+        useAppleFallback: Bool
+    ) async {
         do {
-            let transcript = try await transcribeAudio(wavData: segment.wavData, config: config)
+            let transcript: String
+            if config.transcriptionBackend == .appleNative || useAppleFallback {
+                transcript = try await AppleSpeechTranscriber.transcribe(
+                    samples: segment.samples,
+                    sampleRate: segment.sampleRate,
+                    language: config.sourceLanguage
+                )
+            } else {
+                do {
+                    transcript = try await transcribeAudioViaWhisper(wavData: segment.wavData, config: config)
+                } catch let err as CloudEngineError {
+                    // Auto-fallback when user's relay does not implement /v1/audio/transcriptions (404/405)
+                    if case .httpError(let code, _) = err, (code == 404 || code == 405) {
+                        workerQueue.async { [weak self] in
+                            self?.forcedAppleSTTFallback = true
+                        }
+                        onEvent?(.statusNotice("当前中转站不支持 Whisper 接口，已自动切换为「苹果自带听写 + 云端翻译」"))
+                        transcript = try await AppleSpeechTranscriber.transcribe(
+                            samples: segment.samples,
+                            sampleRate: segment.sampleRate,
+                            language: config.sourceLanguage
+                        )
+                    } else {
+                        throw err
+                    }
+                }
+            }
+
             let cleanedTranscript = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !cleanedTranscript.isEmpty, !Self.isLikelyHallucination(cleanedTranscript) else {
                 return
             }
 
             let entryID = UUID()
-            // Show original immediately if bilingual mode is active
             if config.showBilingual {
                 onEvent?(.partialUpdate(id: entryID, original: cleanedTranscript, translated: "翻译中..."))
             }
@@ -609,7 +766,7 @@ final class OpenAICompatibleEngine: CloudTranslationEngine, @unchecked Sendable 
         }
     }
 
-    private func transcribeAudio(wavData: Data, config: AppConfig) async throws -> String {
+    private func transcribeAudioViaWhisper(wavData: Data, config: AppConfig) async throws -> String {
         var base = config.effectiveTranscriptionBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         while base.hasSuffix("/") { base.removeLast() }
         let endpoint = base.hasSuffix("/audio/transcriptions") ? base : "\(base)/audio/transcriptions"
@@ -669,9 +826,9 @@ final class OpenAICompatibleEngine: CloudTranslationEngine, @unchecked Sendable 
             throw CloudEngineError.invalidURL(endpoint)
         }
 
+        // Omit `temperature` so reasoning models (gpt-5/gpt-6/o-series) and chat models both work smoothly
         let payload: [String: Any] = [
             "model": config.effectiveModel,
-            "temperature": 0.2,
             "messages": [
                 ["role": "system", "content": config.buildTranslationSystemPrompt(recentContext: context)],
                 ["role": "user", "content": text]
@@ -680,7 +837,7 @@ final class OpenAICompatibleEngine: CloudTranslationEngine, @unchecked Sendable 
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 15
+        request.timeoutInterval = 20
         request.setValue("Bearer \(config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
@@ -751,7 +908,7 @@ enum CloudConnectionTester {
                 return .failure(error)
             }
 
-        case .openAIRealtime, .openAICompatible:
+        case .openAIRealtime:
             let modelsEndpoint = base.hasSuffix("/models") ? base : "\(base)/models"
             guard let url = URL(string: modelsEndpoint) else {
                 return .failure(CloudEngineError.invalidURL(modelsEndpoint))
@@ -769,6 +926,43 @@ enum CloudConnectionTester {
                     return .failure(CloudEngineError.httpError(http.statusCode, String(data: data, encoding: .utf8) ?? ""))
                 }
                 return .success("连接成功！API Key 校验通过，可以开始实时翻译。")
+            } catch {
+                return .failure(error)
+            }
+
+        case .openAICompatible:
+            let endpoint = base.hasSuffix("/chat/completions") ? base : "\(base)/chat/completions"
+            guard let url = URL(string: endpoint) else {
+                return .failure(CloudEngineError.invalidURL(endpoint))
+            }
+            let payload: [String: Any] = [
+                "model": config.effectiveModel,
+                "messages": [
+                    ["role": "user", "content": "Translate to Simplified Chinese (output translation only): Nice shot!"]
+                ]
+            ]
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 15
+            req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+            do {
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                guard let http = resp as? HTTPURLResponse else {
+                    return .failure(CloudEngineError.malformedResponse("网络无响应"))
+                }
+                guard (200...299).contains(http.statusCode) else {
+                    return .failure(CloudEngineError.httpError(http.statusCode, String(data: data, encoding: .utf8) ?? ""))
+                }
+                var sample = ""
+                if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let choices = obj["choices"] as? [[String: Any]],
+                   let msg = choices.first?["message"] as? [String: Any],
+                   let text = msg["content"] as? String {
+                    sample = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                return .success("连接成功！模型 \(config.effectiveModel) 测试翻译：Nice shot! → \(sample.isEmpty ? "正常" : sample)")
             } catch {
                 return .failure(error)
             }

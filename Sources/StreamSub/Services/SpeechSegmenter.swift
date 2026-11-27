@@ -1,6 +1,8 @@
 import Foundation
 
 struct AudioSpeechSegment: Sendable {
+    let samples: [Float]
+    let sampleRate: Int
     let wavData: Data
     let durationSeconds: Double
 }
@@ -93,8 +95,14 @@ final class SpeechSegmenter {
                 var readySegment: AudioSpeechSegment? = nil
                 if enoughVoice && enoughLength {
                     let duration = Double(speechBuffer.count) / Double(sampleRate)
-                    let wav = Self.encodeWAV(samples: speechBuffer, sampleRate: sampleRate)
-                    readySegment = AudioSpeechSegment(wavData: wav, durationSeconds: duration)
+                    let capturedSamples = speechBuffer
+                    let wav = Self.encodeWAV(samples: capturedSamples, sampleRate: sampleRate)
+                    readySegment = AudioSpeechSegment(
+                        samples: capturedSamples,
+                        sampleRate: sampleRate,
+                        wavData: wav,
+                        durationSeconds: duration
+                    )
                 }
 
                 // Keep tiny overlap if split mid-speech so we don't drop transitions
