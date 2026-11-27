@@ -172,7 +172,7 @@ final class OpenAIRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
                 "input_audio_transcription": transcription,
                 "turn_detection": [
                     "type": "server_vad",
-                    "threshold": 0.45,
+                    "threshold": 0.5,
                     "prefix_padding_ms": 250,
                     "silence_duration_ms": 480,
                     "create_response": true
@@ -195,7 +195,7 @@ final class OpenAIRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
                         "transcription": transcription,
                         "turn_detection": [
                             "type": "server_vad",
-                            "threshold": 0.45,
+                            "threshold": 0.5,
                             "prefix_padding_ms": 250,
                             "silence_duration_ms": 480,
                             "create_response": true
@@ -276,6 +276,11 @@ final class OpenAIRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
             pendingOriginalText = ""
             activeEntryID = UUID()
 
+        case "conversation.item.input_audio_transcription.delta":
+            if let delta = json["delta"] as? String, !delta.isEmpty {
+                pendingOriginalText += delta
+            }
+
         case "conversation.item.input_audio_transcription.completed":
             if let transcript = json["transcript"] as? String {
                 let cleaned = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -297,6 +302,8 @@ final class OpenAIRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
 
     private func buildRealtimeWebSocketURL(baseURL: String, model: String) throws -> URL {
         var normalized = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Auto-correct common typo: OpenAI dashboard URL instead of API URL
+        normalized = normalized.replacingOccurrences(of: "platform.openai.com", with: "api.openai.com")
         while normalized.hasSuffix("/") { normalized.removeLast() }
 
         if normalized.hasPrefix("https://") {
@@ -1127,6 +1134,9 @@ enum CloudConnectionTester {
             }
 
         case .openAIRealtime:
+            if base.contains("platform.openai.com") {
+                return .failure(CloudEngineError.malformedResponse("接口地址填成了 OpenAI 网页后台（platform.openai.com），请清空留空或改为 https://api.openai.com/v1"))
+            }
             let modelsEndpoint = base.hasSuffix("/models") ? base : "\(base)/models"
             guard let url = URL(string: modelsEndpoint) else {
                 return .failure(CloudEngineError.invalidURL(modelsEndpoint))
@@ -1143,7 +1153,11 @@ enum CloudConnectionTester {
                 guard (200...299).contains(http.statusCode) else {
                     return .failure(CloudEngineError.httpError(http.statusCode, String(data: data, encoding: .utf8) ?? ""))
                 }
-                return .success("连接成功！API Key 校验通过，可以开始实时翻译。")
+                guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      obj["data"] is [[String: Any]] else {
+                    return .failure(CloudEngineError.malformedResponse("该地址返回的不是 OpenAI API 数据（可能是普通网页），请检查接口地址是否应为 https://api.openai.com/v1"))
+                }
+                return .success("连接成功！OpenAI 实时语音接口校验通过，可以开始实时翻译。")
             } catch {
                 return .failure(error)
             }

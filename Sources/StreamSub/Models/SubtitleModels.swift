@@ -94,7 +94,7 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
         case .localApple:
             return []
         case .openAIRealtime:
-            return ["gpt-realtime-mini", "gpt-realtime", "gpt-4o-mini-realtime-preview", "gpt-4o-realtime-preview"]
+            return ["gpt-realtime-mini", "gpt-realtime-2.1-mini", "gpt-realtime", "gpt-realtime-2.1"]
         case .geminiAudio:
             return ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"]
         case .openAICompatible:
