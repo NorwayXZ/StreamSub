@@ -51,6 +51,7 @@ final class AppUpdater: ObservableObject {
         request.setValue("StreamSub/\(Self.currentVersion)", forHTTPHeaderField: "User-Agent")
 
         do {
+            let release: ReleaseInfo?
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else {
                 if !silent { status = .error("无法连接到 GitHub") }
@@ -60,29 +61,34 @@ final class AppUpdater: ObservableObject {
             if http.statusCode == 404 {
                 status = .upToDate(currentVersion: Self.currentVersion, checkedAt: Date())
                 return
-            }
-
-            guard (200...299).contains(http.statusCode) else {
+            } else if (200...299).contains(http.statusCode) {
+                let dto = try JSONDecoder().decode(GitHubReleaseDTO.self, from: data)
+                let remoteVersion = Self.normalizeVersion(dto.tag_name)
+                let zipAsset = dto.assets.first(where: { $0.name.lowercased().hasSuffix(".zip") })
+                release = ReleaseInfo(
+                    version: remoteVersion,
+                    tagName: dto.tag_name,
+                    name: (dto.name?.isEmpty == false ? dto.name! : dto.tag_name),
+                    notes: (dto.body?.isEmpty == false ? dto.body! : "包含性能优化与问题修复。"),
+                    htmlURL: URL(string: dto.html_url) ?? URL(string: "https://github.com/\(cleanedRepo)/releases")!,
+                    downloadURL: zipAsset.flatMap { URL(string: $0.browser_download_url) },
+                    publishedAt: dto.published_at ?? ""
+                )
+            } else if http.statusCode == 403 || http.statusCode == 429 {
+                // Fallback when shared IP hits unauthenticated api.github.com rate limit
+                release = try await fetchLatestViaWebRedirect(repo: cleanedRepo)
+            } else {
                 if !silent { status = .error("检查更新失败（状态码 \(http.statusCode)）") }
                 return
             }
 
-            let dto = try JSONDecoder().decode(GitHubReleaseDTO.self, from: data)
-            let remoteVersion = Self.normalizeVersion(dto.tag_name)
+            guard let release else {
+                status = .upToDate(currentVersion: Self.currentVersion, checkedAt: Date())
+                return
+            }
+
             let localVersion = Self.normalizeVersion(Self.currentVersion)
-
-            let zipAsset = dto.assets.first(where: { $0.name.lowercased().hasSuffix(".zip") })
-            let release = ReleaseInfo(
-                version: remoteVersion,
-                tagName: dto.tag_name,
-                name: (dto.name?.isEmpty == false ? dto.name! : dto.tag_name),
-                notes: (dto.body?.isEmpty == false ? dto.body! : "包含性能优化与问题修复。"),
-                htmlURL: URL(string: dto.html_url) ?? URL(string: "https://github.com/\(cleanedRepo)/releases")!,
-                downloadURL: zipAsset.flatMap { URL(string: $0.browser_download_url) },
-                publishedAt: dto.published_at ?? ""
-            )
-
-            if Self.isNewer(remote: remoteVersion, local: localVersion) {
+            if Self.isNewer(remote: release.version, local: localVersion) {
                 status = .updateAvailable(release)
             } else {
                 status = .upToDate(currentVersion: Self.currentVersion, checkedAt: Date())
@@ -92,6 +98,33 @@ final class AppUpdater: ObservableObject {
                 status = .error("检查更新失败：\(error.localizedDescription)")
             }
         }
+    }
+
+    private func fetchLatestViaWebRedirect(repo: String) async throws -> ReleaseInfo? {
+        guard let url = URL(string: "https://github.com/\(repo)/releases/latest") else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "HEAD"
+        req.timeoutInterval = 12
+        req.setValue("StreamSub/\(Self.currentVersion)", forHTTPHeaderField: "User-Agent")
+
+        let (_, response) = try await URLSession.shared.data(for: req)
+        guard let finalURL = response.url else { return nil }
+        let path = finalURL.path
+        guard let range = path.range(of: "/releases/tag/") else { return nil }
+        let tag = String(path[range.upperBound...]).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !tag.isEmpty else { return nil }
+
+        let version = Self.normalizeVersion(tag)
+        let zipURL = URL(string: "https://github.com/\(repo)/releases/download/\(tag)/StreamSub-v\(version)-macOS.zip")
+        return ReleaseInfo(
+            version: version,
+            tagName: tag,
+            name: "StreamSub \(tag)",
+            notes: "从 GitHub Releases 检测到新版本 \(tag)，点击即可下载升级。",
+            htmlURL: finalURL,
+            downloadURL: zipURL,
+            publishedAt: ""
+        )
     }
 
     func downloadAndInstall(_ release: ReleaseInfo) async {
