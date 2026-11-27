@@ -28,6 +28,8 @@ final class StreamSubCoordinator: ObservableObject {
                     let isRealtimeSocket =
                         config.provider == .openAIRealtime ||
                         config.provider == .sonioxRealtime ||
+                        config.provider == .stepFunRealtime ||
+                        config.provider == .alibabaLiveTranslate ||
                         (config.provider == .geminiAudio && config.geminiTransportMode == .liveWebSocket)
                     if runState == .running && isRealtimeSocket {
                         statusNotice = "已切换为「\(config.sourceLanguage.shortName) → \(config.targetLanguage.displayName)」，正在应用新语言..."
@@ -127,6 +129,10 @@ final class StreamSubCoordinator: ObservableObject {
             engine = LocalAppleTranslationEngine(bridge: appleTranslationBridge)
         case .sonioxRealtime:
             engine = SonioxRealtimeEngine()
+        case .stepFunRealtime:
+            engine = StepFunRealtimeEngine()
+        case .alibabaLiveTranslate:
+            engine = AlibabaLiveTranslateEngine()
         case .openAIRealtime:
             engine = OpenAIRealtimeEngine()
         case .geminiAudio:

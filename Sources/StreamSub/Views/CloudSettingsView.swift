@@ -139,7 +139,7 @@ struct CloudSettingsView: View {
             return coordinator.config.deepSeekSTTMode == .deepSeekASR
         case .openAICompatible:
             return coordinator.config.transcriptionBackend == .cloudWhisper
-        case .localApple, .sonioxRealtime, .openAIRealtime:
+        case .localApple, .sonioxRealtime, .stepFunRealtime, .alibabaLiveTranslate, .openAIRealtime:
             return false
         }
     }
@@ -309,6 +309,44 @@ struct CloudSettingsView: View {
                     Spacer()
                     Button("去获取 Soniox Key") {
                         if let url = URL(string: "https://console.soniox.com") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .buttonStyle(.link)
+                    .font(.system(size: 11.5))
+                }
+            }
+
+            // StepFun hint & console link
+            if coordinator.config.provider == .stepFunRealtime {
+                HStack(spacing: 8) {
+                    Image(systemName: "bolt.fill")
+                        .foregroundStyle(.blue)
+                    Text("国内直连免代理，延迟约 1 秒；接口地址留空自动连接官方 api.stepfun.com，推荐 step-audio-2-mini。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("去获取阶跃 Key") {
+                        if let url = URL(string: "https://platform.stepfun.com") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .buttonStyle(.link)
+                    .font(.system(size: 11.5))
+                }
+            }
+
+            // Alibaba DashScope LiveTranslate hint & console link
+            if coordinator.config.provider == .alibabaLiveTranslate {
+                HStack(spacing: 8) {
+                    Image(systemName: "waveform.circle.fill")
+                        .foregroundStyle(.orange)
+                    Text("阿里云百炼通义同传（默认北京节点免代理，新加坡节点可改地址为 dashscope-intl.aliyuncs.com）。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("去阿里云百炼拿 Key") {
+                        if let url = URL(string: "https://bailian.console.aliyun.com") {
                             NSWorkspace.shared.open(url)
                         }
                     }

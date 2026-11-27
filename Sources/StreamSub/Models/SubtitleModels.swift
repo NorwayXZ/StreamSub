@@ -31,6 +31,8 @@ enum AppTab: String, CaseIterable, Identifiable {
 enum CloudProvider: String, Codable, CaseIterable, Identifiable {
     case localApple = "local_apple"
     case sonioxRealtime = "soniox_realtime"
+    case stepFunRealtime = "stepfun_realtime"
+    case alibabaLiveTranslate = "alibaba_livetranslate"
     case geminiAudio = "gemini_audio"
     case openAIRealtime = "openai_realtime"
     case deepSeek = "deepseek"
@@ -46,6 +48,8 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .localApple: return "苹果纯本地极速"
         case .sonioxRealtime: return "Soniox 实时翻译"
+        case .stepFunRealtime: return "阶跃星辰 实时流"
+        case .alibabaLiveTranslate: return "阿里云通义同传"
         case .geminiAudio: return "Gemini 实时流"
         case .openAIRealtime: return "OpenAI 实时流"
         case .deepSeek: return "DeepSeek 翻译"
@@ -57,6 +61,8 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .localApple: return "0.5秒 · 免费"
         case .sonioxRealtime: return "0.5秒 · 1.2元/时"
+        case .stepFunRealtime: return "约1秒 · 国内直连"
+        case .alibabaLiveTranslate: return "国内同传 · 免代理"
         case .geminiAudio: return "1秒 · 超划算"
         case .openAIRealtime: return "云端旗舰"
         case .deepSeek: return "超便宜 · 免代理"
@@ -70,6 +76,10 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
             return "Mac 本地流式听写 + 苹果离线秒译，0 元免 Key，边说边出字幕，延迟不到 1 秒。"
         case .sonioxRealtime:
             return "专为实时字幕打造，60+ 语种全自动识别（支持混说），延迟 0.5～1 秒，仅约 1.2 元/小时。"
+        case .stepFunRealtime:
+            return "阶跃星辰 StepAudio Realtime，国内直连免代理，延迟约 1 秒，价格远低于 OpenAI。"
+        case .alibabaLiveTranslate:
+            return "阿里云百炼通义千问同传大模型，国内直连支付宝充值，专为实时语音字幕翻译优化。"
         case .geminiAudio:
             return "谷歌 Gemini Live 实时语音流（约 1 秒延迟），全自动识别多语种，懂游戏黑话。"
         case .openAIRealtime:
@@ -85,6 +95,8 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .localApple: return ""
         case .sonioxRealtime: return "wss://stt-rt.soniox.com/transcribe-websocket"
+        case .stepFunRealtime: return "https://api.stepfun.com/v1"
+        case .alibabaLiveTranslate: return "wss://dashscope.aliyuncs.com/api-ws/v1/realtime"
         case .geminiAudio: return "https://generativelanguage.googleapis.com"
         case .openAIRealtime: return "https://api.openai.com/v1"
         case .deepSeek: return "https://api.deepseek.com/v1"
@@ -96,6 +108,8 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .localApple: return "Apple On-Device"
         case .sonioxRealtime: return "stt-rt-v4"
+        case .stepFunRealtime: return "step-audio-2-mini"
+        case .alibabaLiveTranslate: return "qwen3-livetranslate-flash-realtime"
         case .geminiAudio: return "自动匹配最佳 Live 模型"
         case .openAIRealtime: return "gpt-realtime-mini"
         case .deepSeek: return "deepseek-chat"
@@ -109,6 +123,10 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
             return []
         case .sonioxRealtime:
             return ["stt-rt-v4", "stt-rt-v6", "stt-rt-v3", "stt-rt-preview"]
+        case .stepFunRealtime:
+            return ["step-audio-2-mini", "step-audio-2", "step-1o-audio", "step-audio-2-mini-think"]
+        case .alibabaLiveTranslate:
+            return ["qwen3-livetranslate-flash-realtime", "qwen3.8-livetranslate-flash-realtime", "qwen3.5-livetranslate-flash-realtime", "qwen-omni-turbo-realtime"]
         case .geminiAudio:
             return ["gemini-2.5-flash-native-audio-latest", "gemini-2.5-flash-native-audio-preview-12-2025", "gemini-2.5-flash"]
         case .openAIRealtime:

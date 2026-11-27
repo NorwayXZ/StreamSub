@@ -1237,6 +1237,12 @@ enum CloudConnectionTester {
         case .sonioxRealtime:
             return await SonioxRealtimeEngine.testConnection(config: config)
 
+        case .stepFunRealtime:
+            return await StepFunRealtimeEngine.testConnection(config: config)
+
+        case .alibabaLiveTranslate:
+            return await AlibabaLiveTranslateEngine.testConnection(config: config)
+
         case .geminiAudio:
             if config.geminiTransportMode == .liveWebSocket {
                 let liveResult = await GeminiLiveEngine.testLiveConnection(config: config)
