@@ -1234,6 +1234,9 @@ enum CloudConnectionTester {
         case .localApple:
             return .success("苹果纯本地极速模式不需要 API Key，可直接开始实时翻译。")
 
+        case .sonioxRealtime:
+            return await SonioxRealtimeEngine.testConnection(config: config)
+
         case .geminiAudio:
             if config.geminiTransportMode == .liveWebSocket {
                 let liveResult = await GeminiLiveEngine.testLiveConnection(config: config)
@@ -1298,7 +1301,7 @@ enum CloudConnectionTester {
                 return .failure(error)
             }
 
-        case .openAICompatible:
+        case .deepSeek, .openAICompatible:
             let endpoint = base.hasSuffix("/chat/completions") ? base : "\(base)/chat/completions"
             guard let url = URL(string: endpoint) else {
                 return .failure(CloudEngineError.invalidURL(endpoint))

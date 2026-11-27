@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct CloudSettingsView: View {
@@ -134,9 +135,11 @@ struct CloudSettingsView: View {
         switch coordinator.config.provider {
         case .geminiAudio:
             return coordinator.config.geminiTransportMode == .restSegmented
+        case .deepSeek:
+            return coordinator.config.deepSeekSTTMode == .deepSeekASR
         case .openAICompatible:
             return coordinator.config.transcriptionBackend == .cloudWhisper
-        case .localApple, .openAIRealtime:
+        case .localApple, .sonioxRealtime, .openAIRealtime:
             return false
         }
     }
@@ -292,6 +295,51 @@ struct CloudSettingsView: View {
                         .foregroundStyle(.secondary)
                     TextField(coordinator.config.provider.defaultModel, text: $coordinator.config.model)
                         .textFieldStyle(.roundedBorder)
+                }
+            }
+
+            // Soniox hint & key link
+            if coordinator.config.provider == .sonioxRealtime {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkles")
+                        .foregroundStyle(.blue)
+                    Text("Soniox 原生支持 60+ 语种全自动识别与 0.5～1 秒实时字幕（约 1.2 元/小时），接口地址和模型留空即可。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("去获取 Soniox Key") {
+                        if let url = URL(string: "https://console.soniox.com") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .buttonStyle(.link)
+                    .font(.system(size: 11.5))
+                }
+            }
+
+            // DeepSeek STT mode selector
+            if coordinator.config.provider == .deepSeek {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("DeepSeek 听写模式（只需填一个 DeepSeek Key）")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Picker("", selection: $coordinator.config.deepSeekSTTMode) {
+                        ForEach(DeepSeekSTTMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+
+                    if coordinator.config.deepSeekSTTMode == .appleStreaming {
+                        Text("苹果本地免费实时听写 + DeepSeek 流式精翻：延迟约 1.5～2.5 秒，中文游戏翻译极地道，国内直连免代理。看西班牙语/意/德语时在下方选对应语种即可。")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("纯 DeepSeek 听写（/v1/tools/asr）+ deepseek-chat 流式翻译：自动识别 22 国语种（西/意/德/法/英/日/韩等），无需选语种，延迟约 3～5 秒。")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
 

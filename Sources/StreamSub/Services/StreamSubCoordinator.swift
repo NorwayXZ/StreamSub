@@ -25,7 +25,11 @@ final class StreamSubCoordinator: ObservableObject {
                         target: config.targetLanguage
                     )
                     // Hot-reconnect realtime cloud sessions so new source/target language takes effect right away
-                    if runState == .running && (config.provider == .openAIRealtime || (config.provider == .geminiAudio && config.geminiTransportMode == .liveWebSocket)) {
+                    let isRealtimeSocket =
+                        config.provider == .openAIRealtime ||
+                        config.provider == .sonioxRealtime ||
+                        (config.provider == .geminiAudio && config.geminiTransportMode == .liveWebSocket)
+                    if runState == .running && isRealtimeSocket {
                         statusNotice = "已切换为「\(config.sourceLanguage.shortName) → \(config.targetLanguage.displayName)」，正在应用新语言..."
                         await stopTranslation()
                         await startTranslation()
@@ -121,6 +125,8 @@ final class StreamSubCoordinator: ObservableObject {
         switch config.provider {
         case .localApple:
             engine = LocalAppleTranslationEngine(bridge: appleTranslationBridge)
+        case .sonioxRealtime:
+            engine = SonioxRealtimeEngine()
         case .openAIRealtime:
             engine = OpenAIRealtimeEngine()
         case .geminiAudio:
@@ -133,6 +139,8 @@ final class StreamSubCoordinator: ObservableObject {
             } else {
                 engine = GeminiAudioEngine()
             }
+        case .deepSeek:
+            engine = DeepSeekTranslationEngine()
         case .openAICompatible:
             engine = OpenAICompatibleEngine()
         }

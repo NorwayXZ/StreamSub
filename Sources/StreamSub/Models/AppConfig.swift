@@ -10,6 +10,7 @@ struct AppConfig: Codable, Equatable {
     // Active engine
     var provider: CloudProvider = .openAIRealtime
     var geminiTransportMode: GeminiTransportMode = .liveWebSocket
+    var deepSeekSTTMode: DeepSeekSTTMode = .appleStreaming
 
     // Independent saved credentials per provider (keyed by CloudProvider.rawValue)
     var providerCredentials: [String: ProviderCredentials] = [:]
@@ -92,6 +93,7 @@ struct AppConfig: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case provider
         case geminiTransportMode
+        case deepSeekSTTMode
         case providerCredentials
         // Legacy flat keys (read-only migration from <= v1.2.0)
         case apiKey
@@ -135,6 +137,7 @@ struct AppConfig: Codable, Equatable {
         let d = AppConfig()
         provider = try c.decodeIfPresent(CloudProvider.self, forKey: .provider) ?? d.provider
         geminiTransportMode = try c.decodeIfPresent(GeminiTransportMode.self, forKey: .geminiTransportMode) ?? d.geminiTransportMode
+        deepSeekSTTMode = try c.decodeIfPresent(DeepSeekSTTMode.self, forKey: .deepSeekSTTMode) ?? d.deepSeekSTTMode
         providerCredentials = try c.decodeIfPresent([String: ProviderCredentials].self, forKey: .providerCredentials) ?? [:]
 
         // Migrate legacy flat credentials if providerCredentials doesn't yet hold the active provider
@@ -185,6 +188,7 @@ struct AppConfig: Codable, Equatable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(provider, forKey: .provider)
         try c.encode(geminiTransportMode, forKey: .geminiTransportMode)
+        try c.encode(deepSeekSTTMode, forKey: .deepSeekSTTMode)
         try c.encode(providerCredentials, forKey: .providerCredentials)
         try c.encode(transcriptionBackend, forKey: .transcriptionBackend)
         try c.encode(transcriptionModel, forKey: .transcriptionModel)

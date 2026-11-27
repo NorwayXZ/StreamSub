@@ -173,12 +173,16 @@ struct LiveControlView: View {
                         Spacer()
                     }
 
-                    if coordinator.config.sourceLanguage == .auto && (coordinator.config.provider == .localApple || (coordinator.config.provider == .openAICompatible && coordinator.config.transcriptionBackend == .appleNative)) {
+                    if coordinator.config.sourceLanguage == .auto && (
+                        coordinator.config.provider == .localApple ||
+                        (coordinator.config.provider == .deepSeek && coordinator.config.deepSeekSTTMode == .appleStreaming) ||
+                        (coordinator.config.provider == .openAICompatible && coordinator.config.transcriptionBackend == .appleNative)
+                    ) {
                         HStack(spacing: 6) {
                             Image(systemName: "info.circle")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.orange)
-                            Text("苹果自带听写默认按英语识别；看西班牙语/意/德语时请手动选对应语种，或用 Gemini / OpenAI 实时流实现免选全自动识别。")
+                            Text("苹果自带听写默认按英语识别；看西班牙语/意/德语时请手动选对应语种，或切到 Soniox / Gemini / OpenAI 实时流实现免选全自动识别。")
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }
