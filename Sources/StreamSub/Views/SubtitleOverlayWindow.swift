@@ -163,7 +163,7 @@ struct SubtitleOverlayContentView: View {
                     ForEach(visibleEntries) { entry in
                         VStack(spacing: 3) {
                             if coordinator.config.showBilingual && !entry.originalText.isEmpty {
-                                Text(entry.originalText)
+                                Text(Self.displayTail(entry.originalText, maxChars: 110))
                                     .font(.system(size: coordinator.config.originalFontSize, weight: .medium))
                                     .foregroundStyle(Color.white.opacity(0.76))
                                     .multilineTextAlignment(.center)
@@ -174,7 +174,7 @@ struct SubtitleOverlayContentView: View {
                                     )
                             }
 
-                            Text(entry.translatedText)
+                            Text(Self.displayTail(entry.translatedText, maxChars: 68))
                                 .font(.system(size: coordinator.config.fontSize, weight: .bold))
                                 .foregroundStyle(coordinator.config.textColorPreset.color)
                                 .multilineTextAlignment(.center)
@@ -272,6 +272,12 @@ struct SubtitleOverlayContentView: View {
         .onHover { hovering in
             isHovering = hovering
         }
+    }
+
+    private static func displayTail(_ text: String, maxChars: Int) -> String {
+        guard text.count > maxChars else { return text }
+        let start = text.index(text.endIndex, offsetBy: -maxChars)
+        return "…" + String(text[start...]).trimmingCharacters(in: .whitespaces)
     }
 
     @ViewBuilder

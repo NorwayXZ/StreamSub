@@ -9,7 +9,14 @@ final class StreamSubCoordinator: ObservableObject {
         didSet {
             guard !isLoadingConfig else { return }
             ConfigStore.save(config)
-            activeEngine?.updateConfig(config)
+            if oldValue.provider != config.provider && runState.isActive {
+                Task {
+                    await stopTranslation()
+                    statusNotice = "已切换为「\(config.provider.displayName)」，请点击右上角「开始实时翻译」重新启动。"
+                }
+            } else {
+                activeEngine?.updateConfig(config)
+            }
             overlayController.applyConfig(config)
             if oldValue.sourceLanguage != config.sourceLanguage || oldValue.targetLanguage != config.targetLanguage {
                 Task {

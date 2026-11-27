@@ -18,6 +18,81 @@ protocol CloudTranslationEngine: AnyObject {
     func stop() async
 }
 
+enum SubtitleTextSplitter {
+    private static let sentenceEnders: Set<Character> = ["。", "！", "？", "\n", "!", "?"]
+    private static let softBreakers: Set<Character> = ["，", "；", ",", ";"]
+
+    /// Extracts one completed subtitle sentence when text reaches a natural punctuation mark or gets too long.
+    static func extractCompletedSentence(from buffer: String) -> (completed: String, remainder: String)? {
+        let trimmed = buffer.trimmingCharacters(in: .whitespaces)
+        guard trimmed.count >= 12 else { return nil }
+
+        // 1. Prefer hard sentence punctuation once we have at least 12 characters
+        var idx = trimmed.startIndex
+        var count = 0
+        while idx < trimmed.endIndex {
+            let ch = trimmed[idx]
+            count += 1
+            if count >= 12 && sentenceEnders.contains(ch) {
+                let splitIdx = trimmed.index(after: idx)
+                let head = String(trimmed[..<splitIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let tail = String(trimmed[splitIdx...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !head.isEmpty {
+                    return (head, tail)
+                }
+            }
+            idx = trimmed.index(after: idx)
+        }
+
+        // 2. If caster talks without sentence stops past 44 chars, split cleanly at comma/pause
+        if trimmed.count >= 44 {
+            var rev = trimmed.endIndex
+            while rev > trimmed.startIndex {
+                rev = trimmed.index(before: rev)
+                if softBreakers.contains(trimmed[rev]) {
+                    let dist = trimmed.distance(from: trimmed.startIndex, to: rev)
+                    if dist >= 18 {
+                        let splitIdx = trimmed.index(after: rev)
+                        let head = String(trimmed[..<splitIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+                        let tail = String(trimmed[splitIdx...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                        return (head, tail)
+                    }
+                }
+            }
+        }
+
+        return nil
+    }
+
+    /// Pops one English/original sentence prefix from the rolling original buffer to stay aligned with Chinese splits.
+    static func extractMatchingPrefix(from originalBuffer: inout String) -> String {
+        let trimmed = originalBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+
+        var idx = trimmed.startIndex
+        var count = 0
+        while idx < trimmed.endIndex {
+            let ch = trimmed[idx]
+            count += 1
+            if count >= 18 && (ch == "." || ch == "!" || ch == "?" || ch == "\n") {
+                let splitIdx = trimmed.index(after: idx)
+                let head = String(trimmed[..<splitIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+                originalBuffer = String(trimmed[splitIdx...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                return head
+            }
+            idx = trimmed.index(after: idx)
+        }
+
+        if trimmed.count > 120 {
+            let head = trimmed
+            originalBuffer = ""
+            return head
+        }
+        originalBuffer = ""
+        return trimmed
+    }
+}
+
 enum CloudEngineError: LocalizedError {
     case missingAPIKey
     case invalidURL(String)
@@ -215,9 +290,13 @@ final class OpenAIRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
     }
 
     private func receiveLoop(task: URLSessionWebSocketTask) async {
+        var retryCount = 0
+        var activeTask = task
+
         while !isStopped && !Task.isCancelled {
             do {
-                let message = try await task.receive()
+                let message = try await activeTask.receive()
+                retryCount = 0
                 switch message {
                 case .string(let text):
                     handleServerMessage(text)
@@ -229,12 +308,52 @@ final class OpenAIRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
                     break
                 }
             } catch {
-                if !isStopped && !Task.isCancelled {
-                    onEvent?(.error("实时连接中断：\(error.localizedDescription)"))
+                guard !isStopped && !Task.isCancelled else { break }
+                retryCount += 1
+                if retryCount > 5 {
+                    onEvent?(.error("OpenAI 实时连接中断：\(error.localizedDescription)（请检查 API Key 或网络后重试）"))
+                    break
                 }
-                break
+                onEvent?(.statusNotice("OpenAI 实时连接波动，正在自动重连（第 \(retryCount)/5 次）..."))
+                activeTask.cancel(with: .goingAway, reason: nil)
+                session?.invalidateAndCancel()
+                try? await Task.sleep(nanoseconds: UInt64(min(4, retryCount)) * 900_000_000)
+                guard !isStopped && !Task.isCancelled else { break }
+                do {
+                    try await openSocketWithoutReceiveLoop()
+                    if let newTask = self.webSocketTask {
+                        activeTask = newTask
+                        onEvent?(.statusNotice("已自动重连 OpenAI 实时流"))
+                    }
+                } catch {
+                    if retryCount >= 5 {
+                        onEvent?(.error("OpenAI 自动重连失败：\(error.localizedDescription)"))
+                        break
+                    }
+                }
             }
         }
+    }
+
+    private func openSocketWithoutReceiveLoop() async throws {
+        let model = config.effectiveModel
+        let key = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let wsURL = try buildRealtimeWebSocketURL(baseURL: config.effectiveBaseURL, model: model)
+        let isBetaModel = model.lowercased().contains("preview")
+
+        var request = URLRequest(url: wsURL)
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        if isBetaModel {
+            request.setValue("realtime=v1", forHTTPHeaderField: "OpenAI-Beta")
+        }
+
+        let urlSession = URLSession(configuration: .default)
+        let task = urlSession.webSocketTask(with: request)
+        self.session = urlSession
+        self.webSocketTask = task
+        task.resume()
+        try await sendSessionUpdate(task: task, model: model, isBeta: isBetaModel)
+        onEvent?(.connected)
     }
 
     private func handleServerMessage(_ text: String) {
@@ -252,6 +371,7 @@ final class OpenAIRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
         case "response.text.delta", "response.output_text.delta":
             if let delta = json["delta"] as? String, !delta.isEmpty {
                 activeTranslatedText += delta
+                flushSentenceSplitsIfNeeded()
                 let cleaned = activeTranslatedText.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !cleaned.isEmpty {
                     onEvent?(.partialUpdate(
@@ -263,13 +383,12 @@ final class OpenAIRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
             }
 
         case "response.text.done", "response.output_text.done":
-            let finalText = ((json["text"] as? String) ?? activeTranslatedText)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !finalText.isEmpty {
+            let remaining = activeTranslatedText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !remaining.isEmpty {
                 onEvent?(.completedEntry(
                     id: activeEntryID,
                     original: pendingOriginalText,
-                    translated: finalText
+                    translated: remaining
                 ))
             }
             activeTranslatedText = ""
@@ -297,6 +416,16 @@ final class OpenAIRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
 
         default:
             break
+        }
+    }
+
+    /// Splits nonstop commentary sentence-by-sentence so subtitles stay crisp and never turn into a wall of text.
+    private func flushSentenceSplitsIfNeeded() {
+        while let split = SubtitleTextSplitter.extractCompletedSentence(from: activeTranslatedText) {
+            let originalSlice = SubtitleTextSplitter.extractMatchingPrefix(from: &pendingOriginalText)
+            onEvent?(.completedEntry(id: activeEntryID, original: originalSlice, translated: split.completed))
+            activeTranslatedText = split.remainder
+            activeEntryID = UUID()
         }
     }
 

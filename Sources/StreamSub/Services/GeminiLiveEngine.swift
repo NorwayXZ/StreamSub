@@ -288,6 +288,14 @@ final class GeminiLiveEngine: CloudTranslationEngine, @unchecked Sendable {
         }
 
         if gotOutputDelta {
+            // Split nonstop esports commentary into crisp rolling subtitle sentences
+            while let split = SubtitleTextSplitter.extractCompletedSentence(from: activeTranslatedText) {
+                let origSlice = SubtitleTextSplitter.extractMatchingPrefix(from: &activeOriginalText)
+                onEvent?(.completedEntry(id: activeEntryID, original: origSlice, translated: split.completed))
+                activeTranslatedText = split.remainder
+                activeEntryID = UUID()
+            }
+
             let cleanedZh = activeTranslatedText.trimmingCharacters(in: .whitespacesAndNewlines)
             let cleanedEn = activeOriginalText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !cleanedZh.isEmpty {
