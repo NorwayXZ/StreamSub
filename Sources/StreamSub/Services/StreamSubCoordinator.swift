@@ -24,6 +24,12 @@ final class StreamSubCoordinator: ObservableObject {
                         source: config.sourceLanguage,
                         target: config.targetLanguage
                     )
+                    // Hot-reconnect realtime cloud sessions so new source/target language takes effect right away
+                    if runState == .running && (config.provider == .openAIRealtime || (config.provider == .geminiAudio && config.geminiTransportMode == .liveWebSocket)) {
+                        statusNotice = "已切换为「\(config.sourceLanguage.shortName) → \(config.targetLanguage.displayName)」，正在应用新语言..."
+                        await stopTranslation()
+                        await startTranslation()
+                    }
                 }
             }
         }

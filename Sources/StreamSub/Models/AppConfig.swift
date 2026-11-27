@@ -21,7 +21,7 @@ struct AppConfig: Codable, Equatable {
     var transcriptionAPIKey: String = ""
 
     // Language & gaming context
-    var sourceLanguage: SourceLanguage = .english
+    var sourceLanguage: SourceLanguage = .auto
     var targetLanguage: TargetLanguage = .simplifiedChinese
     var gamePreset: GamePreset = .general
     var customGlossary: String = ""
@@ -243,11 +243,17 @@ struct AppConfig: Codable, Equatable {
     func buildTranslationSystemPrompt(recentContext: [String] = []) -> String {
         var parts: [String] = [
             "You are a real-time livestream subtitle translator.",
-            "Translate spoken \(sourceLanguage.promptName) into \(targetLanguage.promptName).",
-            gamePreset.contextHint,
+            sourceLanguage == .auto
+                ? "Automatically detect whatever language the streamer is speaking (Spanish, Italian, German, French, English, Japanese, Korean, Portuguese, Russian, etc.) and accurately translate it into \(targetLanguage.promptName)."
+                : "Translate spoken \(sourceLanguage.promptName) into \(targetLanguage.promptName).",
+            targetLanguage == .english
+                ? "Use natural, punchy English gaming commentary phrasing."
+                : gamePreset.contextHint,
             "Rules:",
-            "- Output ONLY concise, natural subtitle text that is easy to read in 1 second.",
-            "- Never add explanations, markdown, brackets, or notes.",
+            "- ALWAYS output strictly in \(targetLanguage.promptName), never answer in the source language.",
+            "- If the speaker is already speaking \(targetLanguage.promptName), simply clean it up into concise subtitles.",
+            "- Output ONLY concise, natural subtitle text that is easy to read in 1 second. Keep each sentence short and punctuated.",
+            "- Never add explanations, language labels, markdown, brackets, or notes.",
             "- If the audio or transcript is purely game sound effects, music, or unintelligible noise with no human speech, output nothing (empty string)."
         ]
         let glossary = customGlossary.trimmingCharacters(in: .whitespacesAndNewlines)

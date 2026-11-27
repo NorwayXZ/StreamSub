@@ -135,6 +135,55 @@ struct LiveControlView: View {
                         }
                     }
 
+                    // Quick Language Switcher right on main screen
+                    HStack(spacing: 12) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "globe")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                            Text("主播语言")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Picker("", selection: $coordinator.config.sourceLanguage) {
+                                ForEach(SourceLanguage.allCases) { lang in
+                                    Text(lang.displayName).tag(lang)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(maxWidth: 230)
+                        }
+
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+
+                        HStack(spacing: 6) {
+                            Text("翻译成")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Picker("", selection: $coordinator.config.targetLanguage) {
+                                ForEach(TargetLanguage.allCases) { lang in
+                                    Text(lang.displayName).tag(lang)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 125)
+                        }
+
+                        Spacer()
+                    }
+
+                    if coordinator.config.sourceLanguage == .auto && (coordinator.config.provider == .localApple || (coordinator.config.provider == .openAICompatible && coordinator.config.transcriptionBackend == .appleNative)) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "info.circle")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.orange)
+                            Text("苹果自带听写默认按英语识别；看西班牙语/意/德语时请手动选对应语种，或用 Gemini / OpenAI 实时流实现免选全自动识别。")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
                     Divider()
 
                     // Real-time audio waveform meter

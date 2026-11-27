@@ -134,26 +134,78 @@ enum TranscriptionBackend: String, Codable, CaseIterable, Identifiable {
 enum SourceLanguage: String, Codable, CaseIterable, Identifiable {
     case auto = "auto"
     case english = "en"
+    case spanish = "es"
+    case italian = "it"
+    case german = "de"
+    case french = "fr"
+    case portuguese = "pt"
+    case russian = "ru"
     case japanese = "ja"
     case korean = "ko"
+    case chinese = "zh"
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .auto: return "自动识别"
+        case .auto: return "自动识别（西/意/德/法/英/日/韩等）"
         case .english: return "英语 (English)"
+        case .spanish: return "西班牙语 (Español)"
+        case .italian: return "意大利语 (Italiano)"
+        case .german: return "德语 (Deutsch)"
+        case .french: return "法语 (Français)"
+        case .portuguese: return "葡萄牙语 (Português)"
+        case .russian: return "俄语 (Русский)"
         case .japanese: return "日语 (日本語)"
         case .korean: return "韩语 (한국어)"
+        case .chinese: return "中文 (中文)"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .auto: return "自动识别"
+        case .english: return "英语"
+        case .spanish: return "西班牙语"
+        case .italian: return "意大利语"
+        case .german: return "德语"
+        case .french: return "法语"
+        case .portuguese: return "葡萄牙语"
+        case .russian: return "俄语"
+        case .japanese: return "日语"
+        case .korean: return "韩语"
+        case .chinese: return "中文"
+        }
+    }
+
+    var speechLocaleID: String {
+        switch self {
+        case .auto, .english: return "en-US"
+        case .spanish: return "es-ES"
+        case .italian: return "it-IT"
+        case .german: return "de-DE"
+        case .french: return "fr-FR"
+        case .portuguese: return "pt-BR"
+        case .russian: return "ru-RU"
+        case .japanese: return "ja-JP"
+        case .korean: return "ko-KR"
+        case .chinese: return "zh-CN"
         }
     }
 
     var promptName: String {
         switch self {
-        case .auto: return "the spoken language (usually English)"
+        case .auto: return "ANY spoken language (automatically detect Spanish, Italian, German, French, English, Portuguese, Russian, Japanese, Korean, Chinese, etc.)"
         case .english: return "English"
+        case .spanish: return "Spanish"
+        case .italian: return "Italian"
+        case .german: return "German"
+        case .french: return "French"
+        case .portuguese: return "Portuguese"
+        case .russian: return "Russian"
         case .japanese: return "Japanese"
         case .korean: return "Korean"
+        case .chinese: return "Chinese"
         }
     }
 }
@@ -161,6 +213,7 @@ enum SourceLanguage: String, Codable, CaseIterable, Identifiable {
 enum TargetLanguage: String, Codable, CaseIterable, Identifiable {
     case simplifiedChinese = "zh-Hans"
     case traditionalChinese = "zh-Hant"
+    case english = "en"
 
     var id: String { rawValue }
 
@@ -168,6 +221,7 @@ enum TargetLanguage: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .simplifiedChinese: return "简体中文"
         case .traditionalChinese: return "繁體中文"
+        case .english: return "英语 (English)"
         }
     }
 
@@ -175,6 +229,7 @@ enum TargetLanguage: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .simplifiedChinese: return "Simplified Chinese (自然口语化的简体中文)"
         case .traditionalChinese: return "Traditional Chinese (自然口語化的繁體中文)"
+        case .english: return "natural, idiomatic English"
         }
     }
 }

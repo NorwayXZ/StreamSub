@@ -76,13 +76,13 @@ struct SubtitleStyleView: View {
                     Label("文字与底板样式", systemImage: "textformat")
                         .font(.system(size: 14, weight: .semibold))
 
-                    Toggle("显示中英双语（上方显示原文，下方显示中文）", isOn: $coordinator.config.showBilingual)
+                    Toggle("显示双语（上方显示原文，下方显示译文）", isOn: $coordinator.config.showBilingual)
                     Toggle("文字外阴影（背景很亮时也能看清）", isOn: $coordinator.config.textShadowEnabled)
 
                     HStack(spacing: 24) {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text("中文字号")
+                                Text("译文字号")
                                     .font(.system(size: 12.5))
                                 Spacer()
                                 Text("\(Int(coordinator.config.fontSize)) pt")

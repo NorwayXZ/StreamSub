@@ -38,11 +38,19 @@ final class AppleTranslationBridge: ObservableObject {
     private var readyWaiters: [CheckedContinuation<Void, Error>] = []
     private var currentPair: (source: String, target: String)?
 
-    func sourceLocaleLanguage(for lang: SourceLanguage) -> Locale.Language {
+    func sourceLocaleLanguage(for lang: SourceLanguage) -> Locale.Language? {
         switch lang {
-        case .auto, .english: return Locale.Language(identifier: "en")
+        case .auto: return nil
+        case .english: return Locale.Language(identifier: "en")
+        case .spanish: return Locale.Language(identifier: "es")
+        case .italian: return Locale.Language(identifier: "it")
+        case .german: return Locale.Language(identifier: "de")
+        case .french: return Locale.Language(identifier: "fr")
+        case .portuguese: return Locale.Language(identifier: "pt")
+        case .russian: return Locale.Language(identifier: "ru")
         case .japanese: return Locale.Language(identifier: "ja")
         case .korean: return Locale.Language(identifier: "ko")
+        case .chinese: return Locale.Language(identifier: "zh-Hans")
         }
     }
 
@@ -50,12 +58,18 @@ final class AppleTranslationBridge: ObservableObject {
         switch lang {
         case .simplifiedChinese: return Locale.Language(identifier: "zh-Hans")
         case .traditionalChinese: return Locale.Language(identifier: "zh-Hant")
+        case .english: return Locale.Language(identifier: "en")
         }
     }
 
     func refreshAvailability(source: SourceLanguage, target: TargetLanguage) async {
-        let src = sourceLocaleLanguage(for: source)
+        // When auto is chosen for Apple local mode, check en -> target baseline
+        let src = sourceLocaleLanguage(for: source) ?? Locale.Language(identifier: "en")
         let tgt = targetLocaleLanguage(for: target)
+        if src.languageCode == tgt.languageCode {
+            packStatus = .installed
+            return
+        }
         let avail = LanguageAvailability()
         let status = await avail.status(from: src, to: tgt)
         switch status {
@@ -74,7 +88,7 @@ final class AppleTranslationBridge: ObservableObject {
     func prepare(source: SourceLanguage, target: TargetLanguage) async throws {
         let src = sourceLocaleLanguage(for: source)
         let tgt = targetLocaleLanguage(for: target)
-        let pair = (src.minimalIdentifier, tgt.minimalIdentifier)
+        let pair = (src?.minimalIdentifier ?? "auto", tgt.minimalIdentifier)
 
         if isSessionReady, currentPair?.source == pair.0, currentPair?.target == pair.1 {
             return
@@ -93,7 +107,7 @@ final class AppleTranslationBridge: ObservableObject {
         }
         sessionConfig = TranslationSession.Configuration(source: src, target: tgt)
 
-        // Wait until `runSessionLoop` finishes `prepareTranslation()` (or user cancels download)
+        // Wait until `runSessionLoop` finishes setup (or user cancels download)
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             if isSessionReady {
                 cont.resume()
@@ -106,7 +120,10 @@ final class AppleTranslationBridge: ObservableObject {
     /// Runs inside `.translationTask(bridge.sessionConfig)` and stays alive processing translation requests in ~40ms.
     func runSessionLoop(_ session: TranslationSession) async {
         do {
-            try await session.prepareTranslation()
+            // prepareTranslation() requires an explicit source language; nil-source auto-detects on demand
+            if currentPair?.source != "auto" {
+                try await session.prepareTranslation()
+            }
             packStatus = .installed
             isSessionReady = true
             let waiters = readyWaiters

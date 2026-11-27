@@ -27,13 +27,15 @@ enum SubtitleTextSplitter {
         let trimmed = buffer.trimmingCharacters(in: .whitespaces)
         guard trimmed.count >= 12 else { return nil }
 
-        // 1. Prefer hard sentence punctuation once we have at least 12 characters
+        // 1. Prefer hard sentence punctuation once we have enough characters
         var idx = trimmed.startIndex
         var count = 0
         while idx < trimmed.endIndex {
             let ch = trimmed[idx]
             count += 1
-            if count >= 12 && sentenceEnders.contains(ch) {
+            let isCJKOrStrongEnd = count >= 12 && sentenceEnders.contains(ch)
+            let isEnglishPeriod = count >= 24 && ch == "."
+            if isCJKOrStrongEnd || isEnglishPeriod {
                 let splitIdx = trimmed.index(after: idx)
                 let head = String(trimmed[..<splitIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
                 let tail = String(trimmed[splitIdx...]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -654,11 +656,7 @@ enum AppleSpeechTranscriber {
     }
 
     static func locale(for lang: SourceLanguage) -> Locale {
-        switch lang {
-        case .auto, .english: return Locale(identifier: "en-US")
-        case .japanese: return Locale(identifier: "ja-JP")
-        case .korean: return Locale(identifier: "ko-KR")
-        }
+        Locale(identifier: lang.speechLocaleID)
     }
 
     static func transcribe(samples: [Float], sampleRate: Int, language: SourceLanguage) async throws -> String {
