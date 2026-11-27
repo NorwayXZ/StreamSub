@@ -187,6 +187,7 @@ final class AppUpdater: ObservableObject {
             }
 
             try launchSelfReplaceScript(newAppPath: newAppURL.path, currentAppPath: bundlePath, cleanupDir: tempRoot.path)
+            AppDelegate.allowExplicitQuit = true
             NSApplication.shared.terminate(nil)
         } catch {
             status = .error("自动更新失败：\(error.localizedDescription)")

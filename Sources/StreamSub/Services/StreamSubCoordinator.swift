@@ -371,6 +371,7 @@ final class StreamSubCoordinator: ObservableObject {
         proc.executableURL = URL(fileURLWithPath: "/bin/sh")
         proc.arguments = ["-c", "while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done; open -n \"\(bundlePath)\""]
         try? proc.run()
+        AppDelegate.allowExplicitQuit = true
         NSApplication.shared.terminate(nil)
     }
 
