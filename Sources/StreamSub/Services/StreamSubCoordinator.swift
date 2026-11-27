@@ -1,0 +1,371 @@
+import AppKit
+import Combine
+import Foundation
+import SwiftUI
+
+@MainActor
+final class StreamSubCoordinator: ObservableObject {
+    @Published var config: AppConfig {
+        didSet {
+            guard !isLoadingConfig else { return }
+            ConfigStore.save(config)
+            activeEngine?.updateConfig(config)
+            overlayController.applyConfig(config)
+        }
+    }
+
+    @Published var selectedTab: AppTab = .live
+    @Published var runState: TranslationRunState = .idle
+    @Published var audioLevel: Float = 0
+    @Published var isSpeechDetected: Bool = false
+    @Published var entries: [SubtitleEntry] = []
+    @Published var overlayEntries: [SubtitleEntry] = []
+    @Published var runningApps: [RunningAudioApp] = []
+    @Published var hasScreenPermission: Bool = SystemAudioCapture.hasScreenCapturePermission()
+    @Published var isOverlayVisible: Bool = false
+    @Published var statusNotice: String? = nil
+
+    // Connection test UI state
+    @Published var isTestingConnection: Bool = false
+    @Published var connectionTestMessage: String? = nil
+    @Published var connectionTestSucceeded: Bool? = nil
+
+    let updater = AppUpdater()
+
+    private let audioCapture = SystemAudioCapture()
+    private var activeEngine: CloudTranslationEngine?
+    private lazy var overlayController = SubtitleOverlayWindowController(coordinator: self)
+    private var isLoadingConfig = false
+    private var fadeTask: Task<Void, Never>?
+    private var lastSubtitleUpdateAt: Date = .distantPast
+    private var updaterCancellable: AnyCancellable?
+
+    init() {
+        isLoadingConfig = true
+        self.config = ConfigStore.load()
+        isLoadingConfig = false
+
+        // Forward updater objectWillChange so views observing coordinator refresh update button state
+        updaterCancellable = updater.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+
+        Task {
+            await refreshRunningApps()
+            if config.autoCheckUpdates {
+                await updater.checkForUpdates(repo: config.githubRepo, silent: true)
+            }
+        }
+    }
+
+    // MARK: - Translation Lifecycle
+
+    func toggleTranslation() {
+        if runState.isActive {
+            Task { await stopTranslation() }
+        } else {
+            Task { await startTranslation() }
+        }
+    }
+
+    func startTranslation() async {
+        guard !runState.isActive else { return }
+        let trimmedKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else {
+            runState = .error("请先在「云端接口」页面填入 API Key。")
+            selectedTab = .cloud
+            return
+        }
+
+        statusNotice = nil
+        runState = .connecting
+
+        if !isOverlayVisible {
+            showOverlay()
+        }
+
+        let engine: CloudTranslationEngine
+        switch config.provider {
+        case .openAIRealtime:
+            engine = OpenAIRealtimeEngine()
+        case .geminiAudio:
+            engine = GeminiAudioEngine()
+        case .openAICompatible:
+            engine = OpenAICompatibleEngine()
+        }
+        self.activeEngine = engine
+
+        do {
+            try await engine.start(config: config) { [weak self] event in
+                Task { @MainActor [weak self] in
+                    self?.handleEngineEvent(event)
+                }
+            }
+
+            try await audioCapture.start(
+                mode: config.audioSourceMode,
+                appBundleID: config.selectedAppBundleID,
+                targetSampleRate: engine.preferredSampleRate,
+                onChunk: { [weak self, weak engine] chunk in
+                    engine?.processAudio(chunk)
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        // Smooth audio level meter
+                        let boosted = min(1.0, chunk.rmsLevel * 7.5)
+                        self.audioLevel = self.audioLevel * 0.45 + boosted * 0.55
+                        self.isSpeechDetected = Double(chunk.rmsLevel) >= self.config.vadSensitivity
+                    }
+                },
+                onError: { [weak self] error in
+                    Task { @MainActor [weak self] in
+                        await self?.stopTranslation()
+                        self?.runState = .error("声音捕获中断：\(error.localizedDescription)")
+                    }
+                }
+            )
+
+            hasScreenPermission = SystemAudioCapture.hasScreenCapturePermission()
+            runState = .running
+        } catch {
+            await engine.stop()
+            await audioCapture.stop()
+            self.activeEngine = nil
+            self.audioLevel = 0
+            self.isSpeechDetected = false
+            self.hasScreenPermission = SystemAudioCapture.hasScreenCapturePermission()
+            self.runState = .error(error.localizedDescription)
+        }
+    }
+
+    func stopTranslation() async {
+        await audioCapture.stop()
+        if let engine = activeEngine {
+            await engine.stop()
+            activeEngine = nil
+        }
+        audioLevel = 0
+        isSpeechDetected = false
+        statusNotice = nil
+        if case .error = runState {
+            // Keep error visible if stopping due to error
+        } else {
+            runState = .idle
+        }
+    }
+
+    private func handleEngineEvent(_ event: TranslationEngineEvent) {
+        switch event {
+        case .connected:
+            if runState == .connecting {
+                runState = .running
+            }
+            statusNotice = nil
+
+        case .statusNotice(let msg):
+            statusNotice = msg
+
+        case .partialUpdate(let id, let original, let translated):
+            upsertSubtitle(id: id, original: original ?? "", translated: translated, isPartial: true)
+
+        case .completedEntry(let id, let original, let translated):
+            upsertSubtitle(id: id, original: original, translated: translated, isPartial: false)
+
+        case .error(let msg):
+            statusNotice = msg
+            if runState == .connecting {
+                Task {
+                    await stopTranslation()
+                    self.runState = .error(msg)
+                }
+            }
+        }
+    }
+
+    private func upsertSubtitle(id: UUID, original: String, translated: String, isPartial: Bool) {
+        lastSubtitleUpdateAt = Date()
+        if let idx = entries.firstIndex(where: { $0.id == id }) {
+            if !original.isEmpty {
+                entries[idx].originalText = original
+            }
+            entries[idx].translatedText = translated
+            entries[idx].isPartial = isPartial
+        } else {
+            let entry = SubtitleEntry(
+                id: id,
+                originalText: original,
+                translatedText: translated,
+                isPartial: isPartial
+            )
+            entries.append(entry)
+            if entries.count > 200 {
+                entries.removeFirst(entries.count - 200)
+            }
+        }
+
+        if let oIdx = overlayEntries.firstIndex(where: { $0.id == id }) {
+            if !original.isEmpty {
+                overlayEntries[oIdx].originalText = original
+            }
+            overlayEntries[oIdx].translatedText = translated
+            overlayEntries[oIdx].isPartial = isPartial
+        } else {
+            let entry = SubtitleEntry(
+                id: id,
+                originalText: original,
+                translatedText: translated,
+                isPartial: isPartial
+            )
+            overlayEntries.append(entry)
+            let maxKeep = max(1, config.maxVisibleLines)
+            if overlayEntries.count > maxKeep {
+                overlayEntries.removeFirst(overlayEntries.count - maxKeep)
+            }
+        }
+
+        scheduleAutoFade()
+    }
+
+    private func scheduleAutoFade() {
+        fadeTask?.cancel()
+        let timeout = config.autoFadeSeconds
+        guard timeout > 0 else { return }
+        fadeTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+            guard let self, !Task.isCancelled else { return }
+            if Date().timeIntervalSince(self.lastSubtitleUpdateAt) >= timeout - 0.1 {
+                withAnimation(.easeOut(duration: 0.35)) {
+                    self.overlayEntries.removeAll()
+                }
+            }
+        }
+    }
+
+    // MARK: - Floating Overlay Controls
+
+    func showOverlay() {
+        overlayController.show(with: config)
+        isOverlayVisible = true
+    }
+
+    func hideOverlay() {
+        overlayController.hide()
+        isOverlayVisible = false
+    }
+
+    func toggleOverlay() {
+        if isOverlayVisible {
+            hideOverlay()
+        } else {
+            showOverlay()
+        }
+    }
+
+    func resetOverlayPosition() {
+        config.overlayX = nil
+        config.overlayY = nil
+        config.overlayWidth = 780
+        config.overlayHeight = 132
+        overlayController.resetToBottomCenter(config: config)
+        if !isOverlayVisible {
+            showOverlay()
+        }
+    }
+
+    func persistOverlayFrame(_ rect: NSRect) {
+        isLoadingConfig = true
+        config.overlayX = rect.origin.x
+        config.overlayY = rect.origin.y
+        config.overlayWidth = rect.size.width
+        config.overlayHeight = rect.size.height
+        isLoadingConfig = false
+        ConfigStore.save(config)
+    }
+
+    func showDemoSubtitles() {
+        if !isOverlayVisible {
+            showOverlay()
+        }
+        let samples: [(String, String)] = [
+            ("He's literally one-shot behind the box, push him now!", "他就在箱子后面残血了，快冲他！"),
+            ("OH NO WAY! What an insane clutch!", "卧槽不可能吧！这波残局翻盘太离谱了！")
+        ]
+        overlayEntries = samples.map { SubtitleEntry(originalText: $0.0, translatedText: $0.1, isPartial: false) }
+        lastSubtitleUpdateAt = Date()
+        scheduleAutoFade()
+    }
+
+    func clearHistory() {
+        entries.removeAll()
+        overlayEntries.removeAll()
+    }
+
+    func copyAllHistory() {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        let text = entries.map { item in
+            let ts = formatter.string(from: item.timestamp)
+            if item.originalText.isEmpty {
+                return "[\(ts)] \(item.translatedText)"
+            }
+            return "[\(ts)] \(item.translatedText)\n    \(item.originalText)"
+        }.joined(separator: "\n")
+
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    // MARK: - Permissions & Apps
+
+    func refreshPermissionStatus() {
+        hasScreenPermission = SystemAudioCapture.hasScreenCapturePermission()
+    }
+
+    func openScreenCaptureSettings() {
+        _ = SystemAudioCapture.requestScreenCapturePermission()
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func refreshRunningApps() async {
+        let apps = await SystemAudioCapture.fetchRunningApps()
+        runningApps = apps
+        if config.selectedAppBundleID.isEmpty, let first = apps.first {
+            config.selectedAppBundleID = first.bundleID
+        }
+    }
+
+    // MARK: - Cloud Test
+
+    func testCloudConnection() async {
+        isTestingConnection = true
+        connectionTestMessage = nil
+        connectionTestSucceeded = nil
+        let result = await CloudConnectionTester.test(config: config)
+        isTestingConnection = false
+        switch result {
+        case .success(let msg):
+            connectionTestSucceeded = true
+            connectionTestMessage = msg
+        case .failure(let err):
+            connectionTestSucceeded = false
+            connectionTestMessage = err.localizedDescription
+        }
+    }
+
+    // MARK: - Updates
+
+    func checkForUpdates() async {
+        await updater.checkForUpdates(repo: config.githubRepo, silent: false)
+    }
+
+    var openMainWindowHandler: (() -> Void)?
+
+    func openMainWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        openMainWindowHandler?()
+        if let mainWin = NSApp.windows.first(where: { !($0 is FloatingSubtitlePanel) && $0.canBecomeKey }) {
+            mainWin.makeKeyAndOrderFront(nil)
+        }
+    }
+}

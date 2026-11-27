@@ -1,0 +1,295 @@
+import Foundation
+import SwiftUI
+
+enum AppTab: String, CaseIterable, Identifiable {
+    case live = "live"
+    case cloud = "cloud"
+    case style = "style"
+    case updates = "updates"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .live: return "实时翻译"
+        case .cloud: return "云端接口"
+        case .style: return "字幕外观"
+        case .updates: return "更新与关于"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .live: return "waveform.badge.mic"
+        case .cloud: return "cloud.fill"
+        case .style: return "captions.bubble.fill"
+        case .updates: return "arrow.triangle.2.circlepath.circle.fill"
+        }
+    }
+}
+
+enum CloudProvider: String, Codable, CaseIterable, Identifiable {
+    case openAIRealtime = "openai_realtime"
+    case geminiAudio = "gemini_audio"
+    case openAICompatible = "openai_compatible"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .openAIRealtime: return "OpenAI 极速实时流"
+        case .geminiAudio: return "Google Gemini 直译"
+        case .openAICompatible: return "OpenAI 兼容接口"
+        }
+    }
+
+    var badge: String {
+        switch self {
+        case .openAIRealtime: return "最低延迟"
+        case .geminiAudio: return "性价比高"
+        case .openAICompatible: return "通用中转"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .openAIRealtime:
+            return "WebSocket 实时流式传输，边听边吐中文字幕，延迟通常不到 1 秒。"
+        case .geminiAudio:
+            return "直接把分段语音发给 Gemini 理解并翻译，懂游戏梗，费用非常低。"
+        case .openAICompatible:
+            return "支持任意中转站、Groq、DeepSeek 等兼容接口（听写 + 翻译两步组合）。"
+        }
+    }
+
+    var defaultBaseURL: String {
+        switch self {
+        case .openAIRealtime: return "https://api.openai.com/v1"
+        case .geminiAudio: return "https://generativelanguage.googleapis.com"
+        case .openAICompatible: return "https://api.openai.com/v1"
+        }
+    }
+
+    var defaultModel: String {
+        switch self {
+        case .openAIRealtime: return "gpt-realtime-mini"
+        case .geminiAudio: return "gemini-2.5-flash"
+        case .openAICompatible: return "gpt-4o-mini"
+        }
+    }
+
+    var suggestedModels: [String] {
+        switch self {
+        case .openAIRealtime:
+            return ["gpt-realtime-mini", "gpt-realtime", "gpt-4o-mini-realtime-preview", "gpt-4o-realtime-preview"]
+        case .geminiAudio:
+            return ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"]
+        case .openAICompatible:
+            return ["gpt-4o-mini", "deepseek-chat", "gemini-2.5-flash", "gpt-4.1-mini"]
+        }
+    }
+}
+
+enum SourceLanguage: String, Codable, CaseIterable, Identifiable {
+    case auto = "auto"
+    case english = "en"
+    case japanese = "ja"
+    case korean = "ko"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .auto: return "自动识别"
+        case .english: return "英语 (English)"
+        case .japanese: return "日语 (日本語)"
+        case .korean: return "韩语 (한국어)"
+        }
+    }
+
+    var promptName: String {
+        switch self {
+        case .auto: return "the spoken language (usually English)"
+        case .english: return "English"
+        case .japanese: return "Japanese"
+        case .korean: return "Korean"
+        }
+    }
+}
+
+enum TargetLanguage: String, Codable, CaseIterable, Identifiable {
+    case simplifiedChinese = "zh-Hans"
+    case traditionalChinese = "zh-Hant"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .simplifiedChinese: return "简体中文"
+        case .traditionalChinese: return "繁體中文"
+        }
+    }
+
+    var promptName: String {
+        switch self {
+        case .simplifiedChinese: return "Simplified Chinese (自然口语化的简体中文)"
+        case .traditionalChinese: return "Traditional Chinese (自然口語化的繁體中文)"
+        }
+    }
+}
+
+enum GamePreset: String, Codable, CaseIterable, Identifiable {
+    case general = "general"
+    case fps = "fps"
+    case moba = "moba"
+    case actionRpg = "action_rpg"
+    case chatting = "chatting"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .general: return "综合游戏直播"
+        case .fps: return "FPS 射击 (CS2/瓦/Apex)"
+        case .moba: return "MOBA (LOL/Dota2)"
+        case .actionRpg: return "动作 / 魂类 / 肉鸽"
+        case .chatting: return "杂谈 / 剧情解说"
+        }
+    }
+
+    var contextHint: String {
+        switch self {
+        case .general:
+            return "This is a live video game stream. Translate naturally using authentic Chinese gaming slang (e.g., 残血, 开大, 拉扯, 翻盘, 离谱, 666, 寄了) when appropriate."
+        case .fps:
+            return "This is an FPS game stream (CS2, Valorant, Apex, Overwatch). Translate callouts accurately: one-shot/low=残血, eco=经济局, clutch=残局翻盘, peek=对枪/架枪, flank=绕后, smoke=烟, flash=闪, ult=大招, push/rush=冲点, rotate=转点."
+        case .moba:
+            return "This is a MOBA game stream (League of Legends / Dota 2). Use standard Chinese MOBA terminology: gank=抓人, lane=对线, CS/farm=补刀/刷钱, baron/roshan=大龙/肉山, feed=送头, carry=凯瑞, ult=大招, TP=传送, inting=送人头/开演."
+        case .actionRpg:
+            return "This is an Action RPG / Soulslike / Roguelike stream. Use natural terms: boss=Boss, parry=弹反, dodge/roll=翻滚躲避, stagger=打出硬直/处决, build=流派/构筑, aggro=仇恨, nerf/buff=削弱/加强."
+        case .chatting:
+            return "This is a casual Just Chatting or story game livestream. Translate conversationally, keeping the streamer's humor, reactions, and pacing."
+        }
+    }
+}
+
+enum SubtitleTextColorPreset: String, Codable, CaseIterable, Identifiable {
+    case pureWhite = "white"
+    case warmYellow = "yellow"
+    case mintCyan = "cyan"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .pureWhite: return "纯净白"
+        case .warmYellow: return "影院黄"
+        case .mintCyan: return "清爽青"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .pureWhite: return .white
+        case .warmYellow: return Color(red: 1.0, green: 0.92, blue: 0.55)
+        case .mintCyan: return Color(red: 0.62, green: 0.96, blue: 0.92)
+        }
+    }
+}
+
+enum AudioSourceMode: String, Codable, CaseIterable, Identifiable {
+    case systemAudio = "system"
+    case specificApp = "app"
+    case microphone = "microphone"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .systemAudio: return "全部电脑声音"
+        case .specificApp: return "指定单个 App"
+        case .microphone: return "麦克风（测试用）"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .systemAudio: return "speaker.wave.3.fill"
+        case .specificApp: return "app.badge.checkmark.fill"
+        case .microphone: return "mic.fill"
+        }
+    }
+}
+
+struct RunningAudioApp: Identifiable, Hashable {
+    let bundleID: String
+    let name: String
+    let processID: pid_t
+
+    var id: String { "\(bundleID)-\(processID)" }
+}
+
+struct SubtitleEntry: Identifiable, Equatable {
+    let id: UUID
+    let timestamp: Date
+    var originalText: String
+    var translatedText: String
+    var isPartial: Bool
+
+    init(
+        id: UUID = UUID(),
+        timestamp: Date = Date(),
+        originalText: String = "",
+        translatedText: String = "",
+        isPartial: Bool = false
+    ) {
+        self.id = id
+        self.timestamp = timestamp
+        self.originalText = originalText
+        self.translatedText = translatedText
+        self.isPartial = isPartial
+    }
+}
+
+enum TranslationRunState: Equatable {
+    case idle
+    case connecting
+    case running
+    case error(String)
+
+    var isActive: Bool {
+        switch self {
+        case .connecting, .running: return true
+        default: return false
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .idle: return "未启动"
+        case .connecting: return "连接中..."
+        case .running: return "实时翻译中"
+        case .error: return "出错"
+        }
+    }
+}
+
+enum UpdateStatus: Equatable {
+    case idle
+    case checking
+    case upToDate(currentVersion: String, checkedAt: Date)
+    case updateAvailable(ReleaseInfo)
+    case downloading(progress: Double)
+    case installing
+    case error(String)
+}
+
+struct ReleaseInfo: Equatable {
+    let version: String
+    let tagName: String
+    let name: String
+    let notes: String
+    let htmlURL: URL
+    let downloadURL: URL?
+    let publishedAt: String
+}
