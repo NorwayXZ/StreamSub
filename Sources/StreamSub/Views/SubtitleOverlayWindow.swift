@@ -212,8 +212,8 @@ struct SubtitleOverlayContentView: View {
 
                         HStack(spacing: 4) {
                             overlayMiniButton(
-                                title: coordinator.config.showBilingual ? "双语" : "仅译文",
-                                help: "切换原文+译文双语 / 仅显示译文"
+                                title: coordinator.config.showBilingual ? "隐藏原文" : "显示原文",
+                                help: "一键隐藏或显示外语原文"
                             ) {
                                 coordinator.config.showBilingual.toggle()
                             }

@@ -226,6 +226,18 @@ struct LiveControlView: View {
                             .foregroundStyle(.secondary)
                         Spacer()
                         Button {
+                            coordinator.config.showBilingual.toggle()
+                        } label: {
+                            Label(
+                                coordinator.config.showBilingual ? "隐藏原文" : "显示原文",
+                                systemImage: coordinator.config.showBilingual ? "eye.slash" : "eye"
+                            )
+                            .font(.system(size: 11.5))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button {
                             coordinator.copyAllHistory()
                         } label: {
                             Label("复制全部", systemImage: "doc.on.doc")
@@ -370,7 +382,7 @@ struct LiveControlView: View {
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(.primary)
                     .textSelection(.enabled)
-                if !item.originalText.isEmpty {
+                if coordinator.config.showBilingual && !item.originalText.isEmpty {
                     Text(item.originalText)
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)

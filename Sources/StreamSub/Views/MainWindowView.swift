@@ -151,6 +151,20 @@ struct MainWindowView: View {
             // Prominent Update Button directly in the App header
             headerUpdateButton
 
+            // 1-click Hide / Show Original Text toggle
+            Button {
+                coordinator.config.showBilingual.toggle()
+            } label: {
+                Label(
+                    coordinator.config.showBilingual ? "隐藏原文" : "显示原文",
+                    systemImage: coordinator.config.showBilingual ? "eye.slash" : "text.alignleft"
+                )
+                .font(.system(size: 12.5, weight: .medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.regular)
+            .help("一键隐藏或显示外语原文，只保留翻译字幕")
+
             // Floating subtitle bar toggle
             Button {
                 coordinator.toggleOverlay()

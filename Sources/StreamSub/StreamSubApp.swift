@@ -179,6 +179,10 @@ struct StreamSubApp: App {
                 coordinator.toggleOverlay()
             }
 
+            Button(coordinator.config.showBilingual ? "隐藏原文（仅看译文）" : "显示原文（双语）") {
+                coordinator.config.showBilingual.toggle()
+            }
+
             if coordinator.config.clickThroughLocked {
                 Button("解锁悬浮字幕（恢复拖动）") {
                     coordinator.config.clickThroughLocked = false
