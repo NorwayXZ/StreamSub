@@ -30,6 +30,8 @@ final class StreamSubCoordinator: ObservableObject {
                         config.provider == .sonioxRealtime ||
                         config.provider == .stepFunRealtime ||
                         config.provider == .alibabaLiveTranslate ||
+                        config.provider == .zhipuGLMRealtime ||
+                        config.provider == .tencentRealtime ||
                         (config.provider == .geminiAudio && config.geminiTransportMode == .liveWebSocket)
                     if runState == .running && isRealtimeSocket {
                         statusNotice = "已切换为「\(config.sourceLanguage.shortName) → \(config.targetLanguage.displayName)」，正在应用新语言..."
@@ -108,11 +110,21 @@ final class StreamSubCoordinator: ObservableObject {
     func startTranslation() async {
         guard !runState.isActive else { return }
         if config.provider.requiresAPIKey {
-            let trimmedKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedKey.isEmpty else {
-                runState = .error("请先在「翻译引擎」页面填入 API Key，或切换为免费的「苹果纯本地极速」模式。")
-                selectedTab = .cloud
-                return
+            if config.provider == .tencentRealtime {
+                if config.appID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                    config.secretID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                    config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    runState = .error("请先在「翻译引擎」页面填齐腾讯云的 AppID、SecretId 和 SecretKey。")
+                    selectedTab = .cloud
+                    return
+                }
+            } else {
+                let trimmedKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedKey.isEmpty else {
+                    runState = .error("请先在「翻译引擎」页面填入 API Key，或切换为免费的「苹果纯本地极速」模式。")
+                    selectedTab = .cloud
+                    return
+                }
             }
         }
 
@@ -133,6 +145,10 @@ final class StreamSubCoordinator: ObservableObject {
             engine = StepFunRealtimeEngine()
         case .alibabaLiveTranslate:
             engine = AlibabaLiveTranslateEngine()
+        case .zhipuGLMRealtime:
+            engine = ZhipuGLMRealtimeEngine()
+        case .tencentRealtime:
+            engine = TencentRealtimeEngine()
         case .openAIRealtime:
             engine = OpenAIRealtimeEngine()
         case .geminiAudio:

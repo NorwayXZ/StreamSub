@@ -4,6 +4,25 @@ struct ProviderCredentials: Codable, Equatable {
     var apiKey: String = ""
     var baseURL: String = ""
     var model: String = ""
+    var appID: String = ""
+    var secretID: String = ""
+
+    init(apiKey: String = "", baseURL: String = "", model: String = "", appID: String = "", secretID: String = "") {
+        self.apiKey = apiKey
+        self.baseURL = baseURL
+        self.model = model
+        self.appID = appID
+        self.secretID = secretID
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        apiKey = try c.decodeIfPresent(String.self, forKey: .apiKey) ?? ""
+        baseURL = try c.decodeIfPresent(String.self, forKey: .baseURL) ?? ""
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        appID = try c.decodeIfPresent(String.self, forKey: .appID) ?? ""
+        secretID = try c.decodeIfPresent(String.self, forKey: .secretID) ?? ""
+    }
 }
 
 struct AppConfig: Codable, Equatable {
@@ -84,10 +103,34 @@ struct AppConfig: Codable, Equatable {
         }
     }
 
+    var appID: String {
+        get { providerCredentials[provider.rawValue]?.appID ?? "" }
+        set {
+            var creds = providerCredentials[provider.rawValue] ?? ProviderCredentials()
+            creds.appID = newValue
+            providerCredentials[provider.rawValue] = creds
+        }
+    }
+
+    var secretID: String {
+        get { providerCredentials[provider.rawValue]?.secretID ?? "" }
+        set {
+            var creds = providerCredentials[provider.rawValue] ?? ProviderCredentials()
+            creds.secretID = newValue
+            providerCredentials[provider.rawValue] = creds
+        }
+    }
+
     func hasSavedKey(for targetProvider: CloudProvider) -> Bool {
         guard targetProvider.requiresAPIKey else { return true }
-        let key = providerCredentials[targetProvider.rawValue]?.apiKey ?? ""
-        return !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let creds = providerCredentials[targetProvider.rawValue]
+        let key = (creds?.apiKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if targetProvider == .tencentRealtime {
+            let aid = (creds?.appID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let sid = (creds?.secretID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return !key.isEmpty && !aid.isEmpty && !sid.isEmpty
+        }
+        return !key.isEmpty
     }
 
     enum CodingKeys: String, CodingKey {

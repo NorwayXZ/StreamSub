@@ -139,7 +139,7 @@ struct CloudSettingsView: View {
             return coordinator.config.deepSeekSTTMode == .deepSeekASR
         case .openAICompatible:
             return coordinator.config.transcriptionBackend == .cloudWhisper
-        case .localApple, .sonioxRealtime, .stepFunRealtime, .alibabaLiveTranslate, .openAIRealtime:
+        case .localApple, .sonioxRealtime, .stepFunRealtime, .alibabaLiveTranslate, .zhipuGLMRealtime, .tencentRealtime, .openAIRealtime:
             return false
         }
     }
@@ -254,43 +254,89 @@ struct CloudSettingsView: View {
                 )
             }
 
-            // API Key
-            VStack(alignment: .leading, spacing: 5) {
-                Text("API Key")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                HStack(spacing: 8) {
-                    Group {
-                        if showAPIKey {
-                            TextField("填入你的 API Key（如 sk-... 或 AIza...）", text: $coordinator.config.apiKey)
-                        } else {
-                            SecureField("填入你的 API Key（如 sk-... 或 AIza...）", text: $coordinator.config.apiKey)
-                        }
+            // Credentials input (Tencent uses AppID + SecretId + SecretKey; others use API Key)
+            if coordinator.config.provider == .tencentRealtime {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("AppID（腾讯云账号信息中的纯数字）")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        TextField("例如：1301234567", text: $coordinator.config.appID)
+                            .textFieldStyle(.roundedBorder)
                     }
-                    .textFieldStyle(.roundedBorder)
 
-                    Button {
-                        showAPIKey.toggle()
-                    } label: {
-                        Image(systemName: showAPIKey ? "eye.slash" : "eye")
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("SecretId")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        TextField("例如：AKID...", text: $coordinator.config.secretID)
+                            .textFieldStyle(.roundedBorder)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
+                }
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("SecretKey")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        Group {
+                            if showAPIKey {
+                                TextField("填入你的腾讯云 SecretKey", text: $coordinator.config.apiKey)
+                            } else {
+                                SecureField("填入你的腾讯云 SecretKey", text: $coordinator.config.apiKey)
+                            }
+                        }
+                        .textFieldStyle(.roundedBorder)
+
+                        Button {
+                            showAPIKey.toggle()
+                        } label: {
+                            Image(systemName: showAPIKey ? "eye.slash" : "eye")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("API Key")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        Group {
+                            if showAPIKey {
+                                TextField("填入你的 API Key（如 sk-... 或 AIza...）", text: $coordinator.config.apiKey)
+                            } else {
+                                SecureField("填入你的 API Key（如 sk-... 或 AIza...）", text: $coordinator.config.apiKey)
+                            }
+                        }
+                        .textFieldStyle(.roundedBorder)
+
+                        Button {
+                            showAPIKey.toggle()
+                        } label: {
+                            Image(systemName: showAPIKey ? "eye.slash" : "eye")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                    }
                 }
             }
 
             // Base URL + Model
             HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("接口地址 Base URL（留空使用官方默认）")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    TextField(coordinator.config.provider.defaultBaseURL, text: $coordinator.config.baseURL)
-                        .textFieldStyle(.roundedBorder)
+                if coordinator.config.provider != .tencentRealtime {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("接口地址 Base URL（留空使用官方默认）")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        TextField(coordinator.config.provider.defaultBaseURL, text: $coordinator.config.baseURL)
+                            .textFieldStyle(.roundedBorder)
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("模型名称（留空使用默认）")
+                    Text(coordinator.config.provider == .tencentRealtime ? "翻译模型（留空默认 hunyuan-translation-lite）" : "模型名称（留空使用默认）")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                     TextField(coordinator.config.provider.defaultModel, text: $coordinator.config.model)
@@ -347,6 +393,44 @@ struct CloudSettingsView: View {
                     Spacer()
                     Button("去阿里云百炼拿 Key") {
                         if let url = URL(string: "https://bailian.console.aliyun.com") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .buttonStyle(.link)
+                    .font(.system(size: 11.5))
+                }
+            }
+
+            // Zhipu GLM Realtime hint & console link
+            if coordinator.config.provider == .zhipuGLMRealtime {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkles")
+                        .foregroundStyle(.blue)
+                    Text("智谱 GLM-Realtime 国内直连免代理，延迟约 1 秒；留空默认 glm-realtime-flash。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("去智谱开放平台拿 Key") {
+                        if let url = URL(string: "https://open.bigmodel.cn/usercenter/apikeys") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .buttonStyle(.link)
+                    .font(.system(size: 11.5))
+                }
+            }
+
+            // Tencent Cloud hint & console link
+            if coordinator.config.provider == .tencentRealtime {
+                HStack(spacing: 8) {
+                    Image(systemName: "cloud.bolt.fill")
+                        .foregroundStyle(.blue)
+                    Text("需先在腾讯云开通「语音识别 / 实时语音翻译」，自动内置官方 HMAC-SHA1 鉴权；看非英语直播时记得选对应主播语种。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("去腾讯云拿密钥") {
+                        if let url = URL(string: "https://console.cloud.tencent.com/cam/capi") {
                             NSWorkspace.shared.open(url)
                         }
                     }

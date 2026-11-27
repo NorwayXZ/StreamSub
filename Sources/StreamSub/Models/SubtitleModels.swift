@@ -33,6 +33,8 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
     case sonioxRealtime = "soniox_realtime"
     case stepFunRealtime = "stepfun_realtime"
     case alibabaLiveTranslate = "alibaba_livetranslate"
+    case zhipuGLMRealtime = "zhipu_glm_realtime"
+    case tencentRealtime = "tencent_realtime"
     case geminiAudio = "gemini_audio"
     case openAIRealtime = "openai_realtime"
     case deepSeek = "deepseek"
@@ -50,6 +52,8 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
         case .sonioxRealtime: return "Soniox 实时翻译"
         case .stepFunRealtime: return "阶跃星辰 实时流"
         case .alibabaLiveTranslate: return "阿里云通义同传"
+        case .zhipuGLMRealtime: return "智谱 GLM 实时流"
+        case .tencentRealtime: return "腾讯云实时翻译"
         case .geminiAudio: return "Gemini 实时流"
         case .openAIRealtime: return "OpenAI 实时流"
         case .deepSeek: return "DeepSeek 翻译"
@@ -61,8 +65,10 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .localApple: return "0.5秒 · 免费"
         case .sonioxRealtime: return "0.5秒 · 1.2元/时"
-        case .stepFunRealtime: return "约1秒 · 国内直连"
+        case .stepFunRealtime: return "0.4秒 · 国内直连"
         case .alibabaLiveTranslate: return "国内同传 · 免代理"
+        case .zhipuGLMRealtime: return "约1秒 · 国内直连"
+        case .tencentRealtime: return "混元同传 · 国内"
         case .geminiAudio: return "1秒 · 超划算"
         case .openAIRealtime: return "云端旗舰"
         case .deepSeek: return "超便宜 · 免代理"
@@ -77,9 +83,13 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
         case .sonioxRealtime:
             return "专为实时字幕打造，60+ 语种全自动识别（支持混说），延迟 0.5～1 秒，仅约 1.2 元/小时。"
         case .stepFunRealtime:
-            return "阶跃星辰 StepAudio Realtime，国内直连免代理，延迟约 1 秒，价格远低于 OpenAI。"
+            return "阶跃星辰 StepAudio 3 Realtime，国内直连免代理，实测不到 0.5 秒出字，仅出文字超省钱。"
         case .alibabaLiveTranslate:
-            return "阿里云百炼通义千问同传大模型，国内直连支付宝充值，专为实时语音字幕翻译优化。"
+            return "阿里云百炼通义千问 3.8 同传大模型，国内直连支付宝充值，边听边逐句滚动。"
+        case .zhipuGLMRealtime:
+            return "智谱开放平台 GLM-Realtime 实时语音大模型，国内直连免代理，延迟约 1 秒。"
+        case .tencentRealtime:
+            return "腾讯云实时语音翻译（混元翻译引擎），专为直播与会议字幕打造，国内直连极稳。"
         case .geminiAudio:
             return "谷歌 Gemini Live 实时语音流（约 1 秒延迟），全自动识别多语种，懂游戏黑话。"
         case .openAIRealtime:
@@ -97,6 +107,8 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
         case .sonioxRealtime: return "wss://stt-rt.soniox.com/transcribe-websocket"
         case .stepFunRealtime: return "https://api.stepfun.com/v1"
         case .alibabaLiveTranslate: return "wss://dashscope.aliyuncs.com/api-ws/v1/realtime"
+        case .zhipuGLMRealtime: return "wss://open.bigmodel.cn/api/paas/v4/realtime"
+        case .tencentRealtime: return "wss://asr.cloud.tencent.com/asr/speech_translate"
         case .geminiAudio: return "https://generativelanguage.googleapis.com"
         case .openAIRealtime: return "https://api.openai.com/v1"
         case .deepSeek: return "https://api.deepseek.com/v1"
@@ -110,6 +122,8 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
         case .sonioxRealtime: return "stt-rt-v4"
         case .stepFunRealtime: return "stepaudio-3-realtime"
         case .alibabaLiveTranslate: return "qwen3.8-livetranslate-flash-realtime"
+        case .zhipuGLMRealtime: return "glm-realtime-flash"
+        case .tencentRealtime: return "hunyuan-translation-lite"
         case .geminiAudio: return "自动匹配最佳 Live 模型"
         case .openAIRealtime: return "gpt-realtime-mini"
         case .deepSeek: return "deepseek-chat"
@@ -127,6 +141,10 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
             return ["stepaudio-3-realtime", "stepaudio-2.5-realtime", "step-audio-2", "step-audio-2-mini"]
         case .alibabaLiveTranslate:
             return ["qwen3.8-livetranslate-flash-realtime", "qwen3.5-livetranslate-flash-realtime", "qwen3.8-omni-flash-realtime", "qwen3.5-omni-flash-realtime"]
+        case .zhipuGLMRealtime:
+            return ["glm-realtime-flash", "glm-realtime-air", "glm-realtime"]
+        case .tencentRealtime:
+            return ["hunyuan-translation-lite", "hunyuan-translation"]
         case .geminiAudio:
             return ["gemini-2.5-flash-native-audio-latest", "gemini-2.5-flash-native-audio-preview-12-2025", "gemini-2.5-flash"]
         case .openAIRealtime:

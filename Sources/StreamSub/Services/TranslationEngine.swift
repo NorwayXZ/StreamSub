@@ -1243,6 +1243,12 @@ enum CloudConnectionTester {
         case .alibabaLiveTranslate:
             return await AlibabaLiveTranslateEngine.testConnection(config: config)
 
+        case .zhipuGLMRealtime:
+            return await ZhipuGLMRealtimeEngine.testConnection(config: config)
+
+        case .tencentRealtime:
+            return await TencentRealtimeEngine.testConnection(config: config)
+
         case .geminiAudio:
             if config.geminiTransportMode == .liveWebSocket {
                 let liveResult = await GeminiLiveEngine.testLiveConnection(config: config)
