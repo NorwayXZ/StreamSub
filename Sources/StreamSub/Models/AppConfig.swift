@@ -6,6 +6,7 @@ struct AppConfig: Codable, Equatable {
     var apiKey: String = ""
     var baseURL: String = ""
     var model: String = ""
+    var geminiTransportMode: GeminiTransportMode = .liveWebSocket
 
     // OpenAI-compatible STT settings
     var transcriptionBackend: TranscriptionBackend = .appleNative
@@ -57,6 +58,7 @@ struct AppConfig: Codable, Equatable {
         apiKey = try c.decodeIfPresent(String.self, forKey: .apiKey) ?? d.apiKey
         baseURL = try c.decodeIfPresent(String.self, forKey: .baseURL) ?? d.baseURL
         model = try c.decodeIfPresent(String.self, forKey: .model) ?? d.model
+        geminiTransportMode = try c.decodeIfPresent(GeminiTransportMode.self, forKey: .geminiTransportMode) ?? d.geminiTransportMode
         transcriptionBackend = try c.decodeIfPresent(TranscriptionBackend.self, forKey: .transcriptionBackend) ?? d.transcriptionBackend
         transcriptionModel = try c.decodeIfPresent(String.self, forKey: .transcriptionModel) ?? d.transcriptionModel
         transcriptionBaseURL = try c.decodeIfPresent(String.self, forKey: .transcriptionBaseURL) ?? d.transcriptionBaseURL
@@ -94,7 +96,11 @@ struct AppConfig: Codable, Equatable {
 
     var effectiveModel: String {
         let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? provider.defaultModel : trimmed
+        if !trimmed.isEmpty { return trimmed }
+        if provider == .geminiAudio && geminiTransportMode == .restSegmented {
+            return "gemini-2.5-flash"
+        }
+        return provider.defaultModel
     }
 
     var effectiveTranscriptionBaseURL: String {

@@ -44,7 +44,7 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .localApple: return "苹果纯本地极速"
         case .openAIRealtime: return "OpenAI 实时流"
-        case .geminiAudio: return "Gemini 直译"
+        case .geminiAudio: return "Gemini 实时流"
         case .openAICompatible: return "OpenAI 兼容中转"
         }
     }
@@ -52,8 +52,8 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
     var badge: String {
         switch self {
         case .localApple: return "0.5秒 · 免费"
-        case .openAIRealtime: return "云端最快"
-        case .geminiAudio: return "懂游戏梗"
+        case .openAIRealtime: return "云端旗舰"
+        case .geminiAudio: return "1秒 · 超划算"
         case .openAICompatible: return "通用流式"
         }
     }
@@ -63,9 +63,9 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
         case .localApple:
             return "Mac 本地流式听写 + 苹果离线秒译，0 元免 Key，边说边出中文，延迟不到 1 秒。"
         case .openAIRealtime:
-            return "WebSocket 实时流式传输，边听边吐中文字幕，延迟约 1 秒。"
+            return "OpenAI WebSocket 实时语音流，边听边吐中文字幕，延迟约 1 秒。"
         case .geminiAudio:
-            return "直接把分段语音发给 Gemini 理解并翻译，懂游戏黑话，费用极低。"
+            return "谷歌 Gemini Live 实时语音流（约 1 秒延迟），懂游戏黑话，性价比超高。"
         case .openAICompatible:
             return "支持任意中转站（如 sub2api / DeepSeek），本地流式听写 + 云端流式吐字翻译。"
         }
@@ -84,7 +84,7 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .localApple: return "Apple On-Device"
         case .openAIRealtime: return "gpt-realtime-mini"
-        case .geminiAudio: return "gemini-2.5-flash"
+        case .geminiAudio: return "自动匹配最佳 Live 模型"
         case .openAICompatible: return "gpt-4o-mini"
         }
     }
@@ -96,9 +96,23 @@ enum CloudProvider: String, Codable, CaseIterable, Identifiable {
         case .openAIRealtime:
             return ["gpt-realtime-mini", "gpt-realtime-2.1-mini", "gpt-realtime", "gpt-realtime-2.1"]
         case .geminiAudio:
-            return ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"]
+            return ["gemini-2.5-flash-native-audio-preview-12-2025", "gemini-2.5-flash", "gemini-2.0-flash-exp"]
         case .openAICompatible:
             return ["gpt-4o-mini", "deepseek-chat", "gemini-2.5-flash", "gpt-4.1-mini"]
+        }
+    }
+}
+
+enum GeminiTransportMode: String, Codable, CaseIterable, Identifiable {
+    case liveWebSocket = "live_ws"
+    case restSegmented = "rest_segmented"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .liveWebSocket: return "Live 实时语音流（推荐 · 约 1 秒）"
+        case .restSegmented: return "分段直译（2～4 秒 · 兼容中转）"
         }
     }
 }

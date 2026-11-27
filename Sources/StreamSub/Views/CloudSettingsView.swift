@@ -133,7 +133,7 @@ struct CloudSettingsView: View {
     private var needsChunkTuning: Bool {
         switch coordinator.config.provider {
         case .geminiAudio:
-            return true
+            return coordinator.config.geminiTransportMode == .restSegmented
         case .openAICompatible:
             return coordinator.config.transcriptionBackend == .cloudWhisper
         case .localApple, .openAIRealtime:
@@ -295,18 +295,52 @@ struct CloudSettingsView: View {
                 }
             }
 
-            // Suggested model quick-pick chips
-            if !coordinator.config.provider.suggestedModels.isEmpty {
-                HStack(spacing: 6) {
-                    Text("常用模型：")
-                        .font(.system(size: 11.5))
+            // Gemini Live vs Segmented transport selector
+            if coordinator.config.provider == .geminiAudio {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Gemini 实时模式")
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.secondary)
-                    ForEach(coordinator.config.provider.suggestedModels, id: \.self) { m in
-                        Button(m) {
-                            coordinator.config.model = m
+                    Picker("", selection: $coordinator.config.geminiTransportMode) {
+                        ForEach(GeminiTransportMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+
+                    if coordinator.config.geminiTransportMode == .liveWebSocket {
+                        Text("模型名称留空即可：连接时会自动查询你的 Google Key，挑出最快的 Gemini Live 实时语音模型（约 1 秒延迟）。")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            // Suggested model quick-pick chips
+            let quickModels = (coordinator.config.provider == .geminiAudio && !coordinator.discoveredGeminiLiveModels.isEmpty)
+                ? Array(coordinator.discoveredGeminiLiveModels.prefix(4))
+                : coordinator.config.provider.suggestedModels
+            if !quickModels.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        Text(coordinator.config.provider == .geminiAudio && !coordinator.discoveredGeminiLiveModels.isEmpty ? "账号可用模型：" : "常用模型：")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                        if coordinator.config.provider == .geminiAudio && coordinator.config.geminiTransportMode == .liveWebSocket {
+                            Button("自动匹配") {
+                                coordinator.config.model = ""
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                        ForEach(quickModels, id: \.self) { m in
+                            Button(m) {
+                                coordinator.config.model = m
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
                     }
                 }
             }

@@ -1108,6 +1108,15 @@ enum CloudConnectionTester {
             return .success("苹果纯本地极速模式不需要 API Key，可直接开始实时翻译。")
 
         case .geminiAudio:
+            if config.geminiTransportMode == .liveWebSocket {
+                let liveResult = await GeminiLiveEngine.testLiveConnection(config: config)
+                switch liveResult {
+                case .success(let info):
+                    return .success("连接成功！Gemini Live 实时语音流已打通（模型：\(info.model)）。")
+                case .failure(let err):
+                    return .failure(err)
+                }
+            }
             let model = config.effectiveModel
             guard let url = URL(string: "\(base)/v1beta/models/\(model):generateContent?key=\(key)") else {
                 return .failure(CloudEngineError.invalidURL(base))

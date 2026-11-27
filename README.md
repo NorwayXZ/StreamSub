@@ -13,7 +13,7 @@
 - **免装虚拟声卡**：直接用 macOS 原生 `ScreenCaptureKit` 捕获系统声音，支持监听「全部电脑声音」或只监听「指定单个 App（如 Chrome / Safari）」，还带麦克风测试模式。
 - **三套云端流式引擎自由切换**：
   1. **OpenAI 实时流（Realtime WebSocket）**：云端最低延迟，自动续期不掉线。
-  2. **Google Gemini 音频直译**：直接把语音发给 `gemini-2.5-flash`，懂游戏梗、花费极低。
+  2. **Google Gemini Live 实时语音流（v1.2.0 新增）**：WebSocket 实时语音直连（约 1 秒延迟），自动匹配账号可用的 Gemini Live 模型，懂游戏梗且性价比极高（同时保留分段直译模式）。
   3. **OpenAI 兼容中转接口**：支持任意文本中转站（如 sub2api / DeepSeek / OpenRouter），苹果流式听写 + SSE 流式吐字翻译。
 - **内置「检查更新」按钮**：App 顶部与「更新与关于」页面都有更新按钮，直接对接 GitHub Releases，有新版本可在 App 内一键下载替换并重启。
 

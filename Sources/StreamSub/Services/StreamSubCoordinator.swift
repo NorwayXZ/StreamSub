@@ -37,6 +37,7 @@ final class StreamSubCoordinator: ObservableObject {
     @Published var isTestingConnection: Bool = false
     @Published var connectionTestMessage: String? = nil
     @Published var connectionTestSucceeded: Bool? = nil
+    @Published var discoveredGeminiLiveModels: [String] = []
 
     let updater = AppUpdater()
     let appleTranslationBridge = AppleTranslationBridge()
@@ -110,7 +111,15 @@ final class StreamSubCoordinator: ObservableObject {
         case .openAIRealtime:
             engine = OpenAIRealtimeEngine()
         case .geminiAudio:
-            engine = GeminiAudioEngine()
+            if config.geminiTransportMode == .liveWebSocket {
+                engine = GeminiLiveEngine { [weak self] models in
+                    Task { @MainActor [weak self] in
+                        self?.discoveredGeminiLiveModels = models
+                    }
+                }
+            } else {
+                engine = GeminiAudioEngine()
+            }
         case .openAICompatible:
             engine = OpenAICompatibleEngine()
         }
@@ -384,6 +393,22 @@ final class StreamSubCoordinator: ObservableObject {
         isTestingConnection = true
         connectionTestMessage = nil
         connectionTestSucceeded = nil
+        if config.provider == .geminiAudio && config.geminiTransportMode == .liveWebSocket {
+            let liveResult = await GeminiLiveEngine.testLiveConnection(config: config)
+            isTestingConnection = false
+            switch liveResult {
+            case .success(let info):
+                if !info.discovered.isEmpty {
+                    discoveredGeminiLiveModels = info.discovered
+                }
+                connectionTestSucceeded = true
+                connectionTestMessage = "连接成功！Gemini Live 实时语音流已打通（自动匹配模型：\(info.model)）。"
+            case .failure(let err):
+                connectionTestSucceeded = false
+                connectionTestMessage = err.localizedDescription
+            }
+            return
+        }
         let result = await CloudConnectionTester.test(config: config)
         isTestingConnection = false
         switch result {
