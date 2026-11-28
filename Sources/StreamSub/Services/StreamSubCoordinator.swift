@@ -35,7 +35,7 @@ final class StreamSubCoordinator: ObservableObject {
                         (config.provider == .geminiAudio && config.geminiTransportMode == .liveWebSocket)
                     if runState == .running && isRealtimeSocket {
                         statusNotice = "已切换为「\(config.sourceLanguage.shortName) → \(config.targetLanguage.displayName)」，正在应用新语言..."
-                        await stopTranslation()
+                        await stopTranslation(hideSubtitleOverlay: false)
                         await startTranslation()
                     }
                 }
@@ -71,6 +71,7 @@ final class StreamSubCoordinator: ObservableObject {
     private lazy var overlayController = SubtitleOverlayWindowController(coordinator: self)
     private var isLoadingConfig = false
     private var fadeTask: Task<Void, Never>?
+    private var sessionGeneration: UInt64 = 0
     private var lastSubtitleUpdateAt: Date = .distantPast
     private var updaterCancellable: AnyCancellable?
     private var bridgeCancellable: AnyCancellable?
@@ -131,12 +132,15 @@ final class StreamSubCoordinator: ObservableObject {
             }
         }
 
+        sessionGeneration &+= 1
+        let myGen = sessionGeneration
+
         statusNotice = nil
         runState = .connecting
-
-        if !isOverlayVisible {
-            showOverlay()
-        }
+        fadeTask?.cancel()
+        fadeTask = nil
+        overlayEntries.removeAll()
+        showOverlay()
 
         let engine: CloudTranslationEngine
         switch config.provider {
@@ -174,8 +178,14 @@ final class StreamSubCoordinator: ObservableObject {
         do {
             try await engine.start(config: config) { [weak self] event in
                 Task { @MainActor [weak self] in
-                    self?.handleEngineEvent(event)
+                    guard let self, self.sessionGeneration == myGen else { return }
+                    self.handleEngineEvent(event)
                 }
+            }
+
+            guard sessionGeneration == myGen else {
+                await engine.stop()
+                return
             }
 
             try await audioCapture.start(
@@ -185,7 +195,7 @@ final class StreamSubCoordinator: ObservableObject {
                 onChunk: { [weak self, weak engine] chunk in
                     engine?.processAudio(chunk)
                     Task { @MainActor [weak self] in
-                        guard let self else { return }
+                        guard let self, self.sessionGeneration == myGen else { return }
                         // Smooth audio level meter
                         let boosted = min(1.0, chunk.rmsLevel * 7.5)
                         self.audioLevel = self.audioLevel * 0.45 + boosted * 0.55
@@ -194,31 +204,47 @@ final class StreamSubCoordinator: ObservableObject {
                 },
                 onError: { [weak self] error in
                     Task { @MainActor [weak self] in
-                        await self?.stopTranslation()
-                        self?.runState = .error("声音捕获中断：\(error.localizedDescription)")
+                        guard let self, self.sessionGeneration == myGen else { return }
+                        await self.stopTranslation()
+                        self.runState = .error("声音捕获中断：\(error.localizedDescription)")
                     }
                 }
             )
+
+            guard sessionGeneration == myGen else {
+                await audioCapture.stop()
+                await engine.stop()
+                return
+            }
 
             hasScreenPermission = SystemAudioCapture.hasScreenCapturePermission()
             runState = .running
         } catch {
             await engine.stop()
             await audioCapture.stop()
+            guard sessionGeneration == myGen else { return }
             self.activeEngine = nil
             self.audioLevel = 0
             self.isSpeechDetected = false
             self.hasScreenPermission = SystemAudioCapture.hasScreenCapturePermission()
+            self.overlayEntries.removeAll()
+            self.hideOverlay()
             self.runState = .error(error.localizedDescription)
         }
     }
 
-    func stopTranslation() async {
-        await audioCapture.stop()
-        if let engine = activeEngine {
-            await engine.stop()
-            activeEngine = nil
+    func stopTranslation(hideSubtitleOverlay: Bool = true) async {
+        sessionGeneration &+= 1
+        fadeTask?.cancel()
+        fadeTask = nil
+
+        if hideSubtitleOverlay {
+            overlayEntries.removeAll()
+            hideOverlay()
         }
+
+        let engineToStop = activeEngine
+        activeEngine = nil
         audioLevel = 0
         isSpeechDetected = false
         statusNotice = nil
@@ -226,6 +252,11 @@ final class StreamSubCoordinator: ObservableObject {
             // Keep error visible if stopping due to error
         } else {
             runState = .idle
+        }
+
+        await audioCapture.stop()
+        if let engineToStop {
+            await engineToStop.stop()
         }
     }
 

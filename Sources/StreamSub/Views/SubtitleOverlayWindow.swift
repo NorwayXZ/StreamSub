@@ -19,6 +19,9 @@ final class SubtitleOverlayWindowController: NSObject, NSWindowDelegate {
 
     func show(with config: AppConfig) {
         if let existing = panel {
+            if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(existing.frame) }) {
+                existing.setFrame(initialFrame(for: config), display: true)
+            }
             applyConfig(config)
             existing.orderFrontRegardless()
             return
@@ -284,12 +287,18 @@ struct SubtitleOverlayContentView: View {
     private var idlePlaceholder: some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(coordinator.runState == .running ? Color.green : Color.white.opacity(0.45))
+                .fill(
+                    coordinator.runState == .running
+                        ? Color.green
+                        : (coordinator.runState == .connecting ? Color.orange : Color.white.opacity(0.45))
+                )
                 .frame(width: 8, height: 8)
             Text(
                 coordinator.runState == .running
                     ? "正在听直播声音，主播开口后自动出字幕..."
-                    : "悬浮字幕条 · 按住可拖到直播视频上方"
+                    : (coordinator.runState == .connecting
+                        ? "正在连接翻译引擎..."
+                        : "悬浮字幕条 · 按住可拖到直播视频上方")
             )
             .font(.system(size: max(14, coordinator.config.fontSize * 0.68), weight: .medium))
             .foregroundStyle(.white.opacity(0.75))
