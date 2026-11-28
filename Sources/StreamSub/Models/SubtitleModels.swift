@@ -361,6 +361,27 @@ enum SubtitleTextColorPreset: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum LatencyMode: String, Codable, CaseIterable, Identifiable {
+    case ultraLow = "ultra_low"
+    case balanced = "balanced"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .ultraLow: return "极速抢跑（最低延迟）"
+        case .balanced: return "均衡自然（整句完整）"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .ultraLow: return "极速低延迟"
+        case .balanced: return "均衡模式"
+        }
+    }
+}
+
 enum AudioSourceMode: String, Codable, CaseIterable, Identifiable {
     case systemAudio = "system"
     case specificApp = "app"

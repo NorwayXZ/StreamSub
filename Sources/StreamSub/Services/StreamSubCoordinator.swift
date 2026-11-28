@@ -18,13 +18,17 @@ final class StreamSubCoordinator: ObservableObject {
                 activeEngine?.updateConfig(config)
             }
             overlayController.applyConfig(config)
-            if oldValue.sourceLanguage != config.sourceLanguage || oldValue.targetLanguage != config.targetLanguage {
+            let langChanged = oldValue.sourceLanguage != config.sourceLanguage || oldValue.targetLanguage != config.targetLanguage
+            let latencyChanged = oldValue.latencyMode != config.latencyMode
+            if langChanged || latencyChanged {
                 Task {
-                    await appleTranslationBridge.refreshAvailability(
-                        source: config.sourceLanguage,
-                        target: config.targetLanguage
-                    )
-                    // Hot-reconnect realtime cloud sessions so new source/target language takes effect right away
+                    if langChanged {
+                        await appleTranslationBridge.refreshAvailability(
+                            source: config.sourceLanguage,
+                            target: config.targetLanguage
+                        )
+                    }
+                    // Hot-reconnect realtime cloud sessions so new language or latency mode takes effect right away
                     let isRealtimeSocket =
                         config.provider == .openAIRealtime ||
                         config.provider == .sonioxRealtime ||
@@ -34,7 +38,9 @@ final class StreamSubCoordinator: ObservableObject {
                         config.provider == .tencentRealtime ||
                         (config.provider == .geminiAudio && config.geminiTransportMode == .liveWebSocket)
                     if runState == .running && isRealtimeSocket {
-                        statusNotice = "已切换为「\(config.sourceLanguage.shortName) → \(config.targetLanguage.displayName)」，正在应用新语言..."
+                        statusNotice = latencyChanged
+                            ? "已切换为「\(config.latencyMode.shortName)」，正在应用..."
+                            : "已切换为「\(config.sourceLanguage.shortName) → \(config.targetLanguage.displayName)」，正在应用新语言..."
                         await stopTranslation(hideSubtitleOverlay: false)
                         await startTranslation()
                     }
@@ -188,15 +194,19 @@ final class StreamSubCoordinator: ObservableObject {
                 return
             }
 
+            var lastMeterPush = CFAbsoluteTimeGetCurrent()
             try await audioCapture.start(
                 mode: config.audioSourceMode,
                 appBundleID: config.selectedAppBundleID,
                 targetSampleRate: engine.preferredSampleRate,
                 onChunk: { [weak self, weak engine] chunk in
                     engine?.processAudio(chunk)
+                    // Throttle UI meter updates to ~16fps so CoreAudio's 50-100Hz callbacks never choke MainActor subtitle rendering
+                    let now = CFAbsoluteTimeGetCurrent()
+                    guard now - lastMeterPush >= 0.06 else { return }
+                    lastMeterPush = now
                     Task { @MainActor [weak self] in
                         guard let self, self.sessionGeneration == myGen else { return }
-                        // Smooth audio level meter
                         let boosted = min(1.0, chunk.rmsLevel * 7.5)
                         self.audioLevel = self.audioLevel * 0.45 + boosted * 0.55
                         self.isSpeechDetected = Double(chunk.rmsLevel) >= self.config.vadSensitivity

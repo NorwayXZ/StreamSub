@@ -159,11 +159,11 @@ final class SystemAudioCapture: NSObject {
         config.excludesCurrentProcessAudio = true
         config.sampleRate = targetSampleRate
         config.channelCount = 1
-        // Minimal video frame configuration so SCStream stays ultra-lightweight
+        // Minimal video frame configuration + queueDepth=1 for minimal audio delivery latency
         config.width = 2
         config.height = 2
         config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
-        config.queueDepth = 3
+        config.queueDepth = 1
 
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQueue)
@@ -200,7 +200,7 @@ final class SystemAudioCapture: NSObject {
         }
 
         let desiredRate = self.targetSampleRate
-        inputNode.installTap(onBus: 0, bufferSize: 2048, format: hwFormat) { [weak self] buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: 512, format: hwFormat) { [weak self] buffer, _ in
             guard let self else { return }
             let mono = Self.extractMonoFloat(from: buffer)
             guard !mono.isEmpty else { return }

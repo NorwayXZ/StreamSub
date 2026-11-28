@@ -49,6 +49,7 @@ struct AppConfig: Codable, Equatable {
     // Audio & segmentation
     var audioSourceMode: AudioSourceMode = .systemAudio
     var selectedAppBundleID: String = ""
+    var latencyMode: LatencyMode = .ultraLow
     var vadSensitivity: Double = 0.008      // RMS threshold (0.002 ... 0.04)
     var maxChunkSeconds: Double = 3.5       // Max segment length for REST engines (2.0 ... 6.0)
 
@@ -152,6 +153,7 @@ struct AppConfig: Codable, Equatable {
         case customGlossary
         case audioSourceMode
         case selectedAppBundleID
+        case latencyMode
         case vadSensitivity
         case maxChunkSeconds
         case showBilingual
@@ -207,6 +209,7 @@ struct AppConfig: Codable, Equatable {
         customGlossary = try c.decodeIfPresent(String.self, forKey: .customGlossary) ?? d.customGlossary
         audioSourceMode = try c.decodeIfPresent(AudioSourceMode.self, forKey: .audioSourceMode) ?? d.audioSourceMode
         selectedAppBundleID = try c.decodeIfPresent(String.self, forKey: .selectedAppBundleID) ?? d.selectedAppBundleID
+        latencyMode = try c.decodeIfPresent(LatencyMode.self, forKey: .latencyMode) ?? d.latencyMode
         vadSensitivity = try c.decodeIfPresent(Double.self, forKey: .vadSensitivity) ?? d.vadSensitivity
         maxChunkSeconds = try c.decodeIfPresent(Double.self, forKey: .maxChunkSeconds) ?? d.maxChunkSeconds
         showBilingual = try c.decodeIfPresent(Bool.self, forKey: .showBilingual) ?? d.showBilingual
@@ -243,6 +246,7 @@ struct AppConfig: Codable, Equatable {
         try c.encode(customGlossary, forKey: .customGlossary)
         try c.encode(audioSourceMode, forKey: .audioSourceMode)
         try c.encode(selectedAppBundleID, forKey: .selectedAppBundleID)
+        try c.encode(latencyMode, forKey: .latencyMode)
         try c.encode(vadSensitivity, forKey: .vadSensitivity)
         try c.encode(maxChunkSeconds, forKey: .maxChunkSeconds)
         try c.encode(showBilingual, forKey: .showBilingual)
@@ -311,6 +315,31 @@ struct AppConfig: Codable, Equatable {
             parts.append("Recent subtitle context for continuity (do NOT repeat these, only use for pronoun/topic consistency):\n" + recentContext.joined(separator: "\n"))
         }
         return parts.joined(separator: "\n")
+    }
+
+    /// Ultra-compact prompt for real-time WebSocket audio models to minimize TTFT latency.
+    func buildRealtimeTranslationPrompt() -> String {
+        let srcRule = sourceLanguage == .auto
+            ? "Auto-detect any spoken language"
+            : "Translate spoken \(sourceLanguage.promptName)"
+        let slangHint: String
+        switch gamePreset {
+        case .fps: slangHint = "Use concise Chinese FPS slang (残血/绕后/开大/冲点/翻盘)."
+        case .moba: slangHint = "Use concise Chinese MOBA slang (抓人/对线/补刀/大龙/开大)."
+        case .actionRpg: slangHint = "Use concise Chinese gaming terms (弹反/硬直/翻滚/流派)."
+        case .chatting: slangHint = "Keep conversational and punchy."
+        case .general: slangHint = "Use natural gaming slang when fitting."
+        }
+        var lines = [
+            "Real-time livestream subtitle translator. \(srcRule) into \(targetLanguage.promptName) ONLY.",
+            targetLanguage == .english ? "Output short punchy English subtitles only." : slangHint,
+            "Output ONLY concise translated subtitle text with punctuation. No notes, no explanations, no source language. Output empty string if no human speech."
+        ]
+        let glossary = customGlossary.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !glossary.isEmpty {
+            lines.append("Terms: \(glossary)")
+        }
+        return lines.joined(separator: " ")
     }
 }
 

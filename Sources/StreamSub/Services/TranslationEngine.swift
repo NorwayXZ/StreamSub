@@ -134,6 +134,9 @@ final class OpenAIRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
     private var activeTranslatedText = ""
     private var pendingOriginalText = ""
     private var audioSendBuffer = Data()
+    private var speechStartedAt: Date? = nil
+    private var lastForceCommitAt: Date = .distantPast
+    private var isResponseInFlight = false
 
     func start(config: AppConfig, onEvent: @escaping (TranslationEngineEvent) -> Void) async throws {
         let key = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -156,8 +159,8 @@ final class OpenAIRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
         stateQueue.async { [weak self] in
             guard let self, !self.isStopped, let ws = self.webSocketTask else { return }
             self.audioSendBuffer.append(pcm16)
-            // Send ~100ms frames (24000 Hz * 2 bytes * 0.1s = 4800 bytes)
-            guard self.audioSendBuffer.count >= 4800 else { return }
+            // Send ~40ms frames (24000 Hz * 2 bytes * 0.04s = 1920 bytes) for minimum latency
+            guard self.audioSendBuffer.count >= 1920 else { return }
             let packet = self.audioSendBuffer
             self.audioSendBuffer.removeAll(keepingCapacity: true)
 
@@ -168,6 +171,19 @@ final class OpenAIRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
             if let data = try? JSONSerialization.data(withJSONObject: payload),
                let jsonString = String(data: data, encoding: .utf8) {
                 ws.send(.string(jsonString)) { _ in }
+            }
+
+            // Anti-rant mid-speech force-commit in ultraLow mode:
+            // If caster speaks nonstop for >= 2.5s without pausing, force a clean commit mid-sentence
+            if self.config.latencyMode == .ultraLow,
+               !self.isResponseInFlight,
+               let started = self.speechStartedAt {
+                let now = Date()
+                if now.timeIntervalSince(started) >= 2.5 && now.timeIntervalSince(self.lastForceCommitAt) >= 2.3 {
+                    self.lastForceCommitAt = now
+                    self.speechStartedAt = now
+                    ws.send(.string("{\"type\":\"input_audio_buffer.commit\"}")) { _ in }
+                }
             }
         }
     }
@@ -235,8 +251,10 @@ final class OpenAIRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
     }
 
     private func sendSessionUpdate(task: URLSessionWebSocketTask, model: String, isBeta: Bool) async throws {
-        let instructions = config.buildTranslationSystemPrompt()
+        let instructions = config.buildRealtimeTranslationPrompt()
         let langCode = config.sourceLanguage == .auto ? nil : config.sourceLanguage.rawValue
+        let silenceMs = config.latencyMode == .ultraLow ? 220 : 420
+        let prefixMs = config.latencyMode == .ultraLow ? 150 : 220
 
         let sessionObject: [String: Any]
         if isBeta {
@@ -250,8 +268,8 @@ final class OpenAIRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
                 "turn_detection": [
                     "type": "server_vad",
                     "threshold": 0.5,
-                    "prefix_padding_ms": 250,
-                    "silence_duration_ms": 480,
+                    "prefix_padding_ms": prefixMs,
+                    "silence_duration_ms": silenceMs,
                     "create_response": true
                 ]
             ]
@@ -273,8 +291,8 @@ final class OpenAIRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
                         "turn_detection": [
                             "type": "server_vad",
                             "threshold": 0.5,
-                            "prefix_padding_ms": 250,
-                            "silence_duration_ms": 480,
+                            "prefix_padding_ms": prefixMs,
+                            "silence_duration_ms": silenceMs,
                             "create_response": true
                         ]
                     ]
@@ -366,7 +384,20 @@ final class OpenAIRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
         }
 
         switch type {
+        case "input_audio_buffer.speech_started":
+            stateQueue.async { [weak self] in
+                self?.speechStartedAt = Date()
+            }
+
+        case "input_audio_buffer.speech_stopped":
+            stateQueue.async { [weak self] in
+                self?.speechStartedAt = nil
+            }
+
         case "response.created":
+            stateQueue.async { [weak self] in
+                self?.isResponseInFlight = true
+            }
             activeEntryID = UUID()
             activeTranslatedText = ""
 
@@ -410,9 +441,21 @@ final class OpenAIRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
                 }
             }
 
+        case "response.done":
+            stateQueue.async { [weak self] in
+                self?.isResponseInFlight = false
+            }
+
         case "error":
+            stateQueue.async { [weak self] in
+                self?.isResponseInFlight = false
+            }
             if let errObj = json["error"] as? [String: Any],
                let message = errObj["message"] as? String {
+                let lower = message.lowercased()
+                if lower.contains("buffer too small") || lower.contains("commit_empty") {
+                    return
+                }
                 onEvent?(.error("OpenAI 实时接口报错：\(message)"))
             }
 
@@ -771,7 +814,10 @@ final class LocalAppleTranslationEngine: CloudTranslationEngine, @unchecked Send
         // Ensure Apple offline translation pack & session are ready before starting audio
         try await bridge.prepare(source: config.sourceLanguage, target: config.targetLanguage)
 
-        try await speechStream.start(language: config.sourceLanguage) { [weak self] output in
+        try await speechStream.start(
+            language: config.sourceLanguage,
+            ultraLowLatency: config.latencyMode == .ultraLow
+        ) { [weak self] output in
             self?.handleSpeechOutput(output)
         }
         onEvent(.connected)
@@ -782,6 +828,7 @@ final class LocalAppleTranslationEngine: CloudTranslationEngine, @unchecked Send
             (self.config.targetLanguage != config.targetLanguage)
         self.config = config
         speechStream.updateLanguage(config.sourceLanguage)
+        speechStream.updateLatencyMode(ultraLowLatency: config.latencyMode == .ultraLow)
         if langChanged && !isStopped {
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -809,11 +856,12 @@ final class LocalAppleTranslationEngine: CloudTranslationEngine, @unchecked Send
             workerQueue.async { [weak self] in
                 guard let self, !self.isStopped else { return }
                 self.latestPartialTextByID[id] = text
-                // Light throttle (150ms) so live subtitle updates ~6x/sec without overwhelming session
+                // Ultra-fast throttle (55ms in ultraLow mode -> ~18 updates/sec on Apple Silicon)
+                let minInterval = self.config.latencyMode == .ultraLow ? 0.055 : 0.14
                 let now = Date()
                 let elapsed = now.timeIntervalSince(self.lastPartialRequestedAt)
                 self.partialTask?.cancel()
-                let delayNs: UInt64 = elapsed >= 0.15 ? 0 : UInt64((0.15 - elapsed) * 1_000_000_000)
+                let delayNs: UInt64 = elapsed >= minInterval ? 0 : UInt64((minInterval - elapsed) * 1_000_000_000)
 
                 self.partialTask = Task { [weak self] in
                     if delayNs > 0 {
@@ -921,7 +969,10 @@ final class OpenAICompatibleEngine: CloudTranslationEngine, @unchecked Sendable 
 
     private func startContinuousSpeech() async throws {
         usingStreamingSpeech = true
-        try await speechStream.start(language: config.sourceLanguage) { [weak self] output in
+        try await speechStream.start(
+            language: config.sourceLanguage,
+            ultraLowLatency: config.latencyMode == .ultraLow
+        ) { [weak self] output in
             self?.handleSpeechStreamOutput(output)
         }
     }
@@ -929,6 +980,7 @@ final class OpenAICompatibleEngine: CloudTranslationEngine, @unchecked Sendable 
     func updateConfig(_ config: AppConfig) {
         self.config = config
         speechStream.updateLanguage(config.sourceLanguage)
+        speechStream.updateLatencyMode(ultraLowLatency: config.latencyMode == .ultraLow)
         segmenter.updateParameters(
             rmsThreshold: Float(config.vadSensitivity),
             maxChunkSeconds: config.maxChunkSeconds

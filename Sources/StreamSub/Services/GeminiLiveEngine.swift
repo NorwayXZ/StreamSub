@@ -69,8 +69,8 @@ final class GeminiLiveEngine: CloudTranslationEngine, @unchecked Sendable {
         stateQueue.async { [weak self] in
             guard let self, !self.isStopped, self.isSetupComplete, let ws = self.webSocketTask else { return }
             self.audioSendBuffer.append(pcm16)
-            // Send ~100ms chunks (16000 Hz * 2 bytes * 0.1s = 3200 bytes)
-            guard self.audioSendBuffer.count >= 3200 else { return }
+            // Send ~40ms chunks (16000 Hz * 2 bytes * 0.04s = 1280 bytes) for minimum latency
+            guard self.audioSendBuffer.count >= 1280 else { return }
             let packet = self.audioSendBuffer
             self.audioSendBuffer.removeAll(keepingCapacity: true)
 
@@ -110,26 +110,34 @@ final class GeminiLiveEngine: CloudTranslationEngine, @unchecked Sendable {
         // Native-audio models require AUDIO modality + outputAudioTranscription;
         // classic multimodal live models work directly with TEXT modality.
         let prefersAudioModality = model.lowercased().contains("native-audio")
-        let order: [Bool] = prefersAudioModality ? [true, false] : [false, true]
+        let modalities: [Bool] = prefersAudioModality ? [true, false] : [false, true]
+        // Try tuned ultra-low-latency setup first (thinkingBudget=0 + aggressive VAD), then clean fallback
+        let latencyVariants: [Bool] = config.latencyMode == .ultraLow ? [true, false] : [false]
 
         var lastError: Error?
-        for useAudioModality in order {
-            do {
-                try await openAndHandshake(model: model, useAudioModality: useAudioModality)
-                onEvent?(.statusNotice("Gemini Live 已连接（\(model)）"))
-                onEvent?(.connected)
-                return
-            } catch {
-                lastError = error
-                closeSocketOnly()
-                if isStopped { throw error }
+        for useAudioModality in modalities {
+            for includeLatencyHints in latencyVariants {
+                do {
+                    try await openAndHandshake(
+                        model: model,
+                        useAudioModality: useAudioModality,
+                        includeLatencyHints: includeLatencyHints
+                    )
+                    onEvent?(.statusNotice("Gemini Live 已连接（\(model)）"))
+                    onEvent?(.connected)
+                    return
+                } catch {
+                    lastError = error
+                    closeSocketOnly()
+                    if isStopped { throw error }
+                }
             }
         }
 
         throw lastError ?? CloudEngineError.malformedResponse("连接 Gemini Live 实时流失败。")
     }
 
-    private func openAndHandshake(model: String, useAudioModality: Bool) async throws {
+    private func openAndHandshake(model: String, useAudioModality: Bool, includeLatencyHints: Bool) async throws {
         let key = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let wsURL = try Self.buildLiveWebSocketURL(baseURL: config.effectiveBaseURL, apiKey: key)
 
@@ -142,8 +150,9 @@ final class GeminiLiveEngine: CloudTranslationEngine, @unchecked Sendable {
 
         let setupJSON = try Self.buildSetupJSON(
             model: model,
-            instructions: config.buildTranslationSystemPrompt(),
-            useAudioModality: useAudioModality
+            instructions: config.buildRealtimeTranslationPrompt(),
+            useAudioModality: useAudioModality,
+            includeLatencyHints: includeLatencyHints
         )
         try await task.send(.string(setupJSON))
 
@@ -379,13 +388,23 @@ final class GeminiLiveEngine: CloudTranslationEngine, @unchecked Sendable {
         return url
     }
 
-    static func buildSetupJSON(model: String, instructions: String, useAudioModality: Bool) throws -> String {
+    static func buildSetupJSON(
+        model: String,
+        instructions: String,
+        useAudioModality: Bool,
+        includeLatencyHints: Bool = false
+    ) throws -> String {
         let modelPath = model.hasPrefix("models/") ? model : "models/\(model)"
+        var genConfig: [String: Any] = [
+            "responseModalities": useAudioModality ? ["AUDIO"] : ["TEXT"]
+        ]
+        if includeLatencyHints {
+            genConfig["thinkingConfig"] = ["thinkingBudget": 0]
+        }
+
         var setup: [String: Any] = [
             "model": modelPath,
-            "generationConfig": [
-                "responseModalities": useAudioModality ? ["AUDIO"] : ["TEXT"]
-            ],
+            "generationConfig": genConfig,
             "systemInstruction": [
                 "parts": [
                     ["text": instructions]
@@ -393,6 +412,18 @@ final class GeminiLiveEngine: CloudTranslationEngine, @unchecked Sendable {
             ],
             "inputAudioTranscription": [:] as [String: Any]
         ]
+
+        if includeLatencyHints {
+            setup["realtimeInputConfig"] = [
+                "automaticActivityDetection": [
+                    "disabled": false,
+                    "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
+                    "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
+                    "prefixPaddingMs": 100,
+                    "silenceDurationMs": 220
+                ]
+            ]
+        }
 
         if useAudioModality {
             setup["outputAudioTranscription"] = [:] as [String: Any]

@@ -19,6 +19,15 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
     private var audioSendBuffer = Data()
     private var lastAudioSentAt: Date = Date()
     private var activeModel: String = "stt-rt-v6"
+    private var useMinimalLatencyParams = false
+
+    // Adaptive low-latency finalize state (protected by stateQueue)
+    private var hasPendingNonFinalOrig = false
+    private var nonFinalStartedAt: Date? = nil
+    private var lastFinalTransAt: Date = .distantPast
+    private var lastFinalizeSentAt: Date = .distantPast
+    private var localSpeechActiveMs: Double = 0
+    private var localSilenceAfterSpeechMs: Double = 0
 
     // Rolling token accumulators for the current live subtitle line
     private var activeEntryID = UUID()
@@ -34,6 +43,7 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
         self.config = config
         self.onEvent = onEvent
         self.isStopped = false
+        self.useMinimalLatencyParams = false
 
         let userModel = config.model.trimmingCharacters(in: .whitespacesAndNewlines)
         self.activeModel = userModel.isEmpty ? CloudProvider.sonioxRealtime.defaultModel : userModel
@@ -49,15 +59,54 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
 
     func processAudio(_ chunk: CapturedAudioChunk) {
         let pcm16 = SystemAudioCapture.floatToPCM16Data(chunk.samples)
+        let chunkMs = Double(chunk.samples.count) * 1000.0 / Double(max(1, chunk.sampleRate))
+        let rms = chunk.rmsLevel
+
         stateQueue.async { [weak self] in
             guard let self, !self.isStopped, let ws = self.webSocketTask else { return }
             self.audioSendBuffer.append(pcm16)
-            // Send ~100ms raw PCM16 binary frames (16000 Hz * 2 bytes * 0.1s = 3200 bytes)
-            guard self.audioSendBuffer.count >= 3200 else { return }
+            // Send ~40ms raw PCM16 binary frames (16000 Hz * 2 bytes * 0.04s = 1280 bytes)
+            guard self.audioSendBuffer.count >= 1280 else { return }
             let packet = self.audioSendBuffer
             self.audioSendBuffer.removeAll(keepingCapacity: true)
-            self.lastAudioSentAt = Date()
+            let now = Date()
+            self.lastAudioSentAt = now
             ws.send(.data(packet)) { _ in }
+
+            // Adaptive low-latency finalize in ultraLow mode:
+            // Forces Soniox to flush translated Chinese right on brief 240ms pauses OR during nonstop 1.8s rants
+            guard self.config.latencyMode == .ultraLow else { return }
+            let threshold = max(0.005, Float(self.config.vadSensitivity))
+            if rms >= threshold {
+                self.localSpeechActiveMs += max(40.0, chunkMs)
+                self.localSilenceAfterSpeechMs = 0
+            } else if self.localSpeechActiveMs > 0 {
+                self.localSilenceAfterSpeechMs += max(40.0, chunkMs)
+            }
+
+            guard self.hasPendingNonFinalOrig else { return }
+            let pauseFlush = self.localSpeechActiveMs >= 280 &&
+                self.localSilenceAfterSpeechMs >= 240 &&
+                now.timeIntervalSince(self.lastFinalizeSentAt) >= 0.70
+            let nonstopFlush: Bool
+            if let started = self.nonFinalStartedAt {
+                nonstopFlush = now.timeIntervalSince(started) >= 1.80 &&
+                    now.timeIntervalSince(self.lastFinalTransAt) >= 1.50 &&
+                    now.timeIntervalSince(self.lastFinalizeSentAt) >= 1.55
+            } else {
+                nonstopFlush = false
+            }
+
+            if pauseFlush || nonstopFlush {
+                self.lastFinalizeSentAt = now
+                self.nonFinalStartedAt = now
+                if pauseFlush {
+                    self.localSpeechActiveMs = 0
+                    self.localSilenceAfterSpeechMs = 0
+                }
+                let trailing = pauseFlush ? 200 : 150
+                ws.send(.string("{\"type\":\"finalize\",\"trailing_silence_ms\":\(trailing)}")) { _ in }
+            }
         }
     }
 
@@ -92,12 +141,18 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
         self.webSocketTask = task
         task.resume()
 
-        let initJSON = try Self.buildInitJSON(config: config, apiKey: key, model: model)
+        let initJSON = try Self.buildInitJSON(config: config, apiKey: key, model: model, minimalLatencyParams: useMinimalLatencyParams)
         try await task.send(.string(initJSON))
 
         stateQueue.sync {
             self.audioSendBuffer.removeAll(keepingCapacity: true)
             self.lastAudioSentAt = Date()
+            self.hasPendingNonFinalOrig = false
+            self.nonFinalStartedAt = nil
+            self.lastFinalTransAt = .distantPast
+            self.lastFinalizeSentAt = .distantPast
+            self.localSpeechActiveMs = 0
+            self.localSilenceAfterSpeechMs = 0
             self.activeEntryID = UUID()
             self.finalOriginal = ""
             self.finalTranslation = ""
@@ -153,6 +208,13 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
                     activeTask.cancel(with: .normalClosure, reason: nil)
                     session?.invalidateAndCancel()
                     try? await Task.sleep(nanoseconds: 300_000_000)
+                    guard !isStopped else { return }
+                    try await openSocketForReuse(model: activeModel)
+                    if let newTask = self.webSocketTask { activeTask = newTask }
+                case .retryMinimalParams:
+                    useMinimalLatencyParams = true
+                    activeTask.cancel(with: .normalClosure, reason: nil)
+                    session?.invalidateAndCancel()
                     guard !isStopped else { return }
                     try await openSocketForReuse(model: activeModel)
                     if let newTask = self.webSocketTask { activeTask = newTask }
@@ -213,7 +275,7 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
         self.webSocketTask = task
         task.resume()
 
-        let initJSON = try Self.buildInitJSON(config: config, apiKey: key, model: model)
+        let initJSON = try Self.buildInitJSON(config: config, apiKey: key, model: model, minimalLatencyParams: useMinimalLatencyParams)
         try await task.send(.string(initJSON))
         onEvent?(.connected)
     }
@@ -221,6 +283,7 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
     private enum MessageAction {
         case continueReading
         case rotateSession(String)
+        case retryMinimalParams
         case tryNextModel(String)
         case fatalError(String)
     }
@@ -239,6 +302,10 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
                 commitCurrentLine()
                 return .rotateSession("Soniox 单次会话已达上限，正在无感续期...")
             }
+            if errCode == 400 && !useMinimalLatencyParams &&
+                (errMsg.lowercased().contains("endpoint") || errMsg.lowercased().contains("adjustment")) {
+                return .retryMinimalParams
+            }
             if errCode == 400 && (errMsg.lowercased().contains("model") || errType.contains("model")) {
                 return .tryNextModel(errMsg)
             }
@@ -252,6 +319,7 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
         var nextNonFinalOrig = ""
         var nextNonFinalTrans = ""
         var hitEndpoint = false
+        var gotFinalTranslation = false
 
         for token in tokens {
             guard let tokText = token["text"] as? String, !tokText.isEmpty else { continue }
@@ -266,6 +334,7 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
             if status == "translation" {
                 if isFinal {
                     finalTranslation += tokText
+                    gotFinalTranslation = true
                 } else {
                     nextNonFinalTrans += tokText
                 }
@@ -281,6 +350,25 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
 
         nonFinalOriginal = nextNonFinalOrig
         nonFinalTranslation = nextNonFinalTrans
+
+        let hasNF = !nextNonFinalOrig.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        stateQueue.async { [weak self] in
+            guard let self else { return }
+            self.hasPendingNonFinalOrig = hasNF
+            if hasNF {
+                if self.nonFinalStartedAt == nil {
+                    self.nonFinalStartedAt = Date()
+                }
+            } else {
+                self.nonFinalStartedAt = nil
+            }
+            if gotFinalTranslation || hitEndpoint {
+                self.lastFinalTransAt = Date()
+                if hitEndpoint {
+                    self.nonFinalStartedAt = nil
+                }
+            }
+        }
 
         // Split completed sentences cleanly during nonstop esports commentary
         while let split = SubtitleTextSplitter.extractCompletedSentence(from: finalTranslation) {
@@ -356,7 +444,7 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
         }
     }
 
-    static func buildInitJSON(config: AppConfig, apiKey: String, model: String) throws -> String {
+    static func buildInitJSON(config: AppConfig, apiKey: String, model: String, minimalLatencyParams: Bool = false) throws -> String {
         var payload: [String: Any] = [
             "api_key": apiKey,
             "model": model,
@@ -370,6 +458,13 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
                 "target_language": sonioxTargetCode(for: config.targetLanguage)
             ]
         ]
+
+        if !minimalLatencyParams {
+            payload["max_endpoint_delay_ms"] = config.latencyMode == .ultraLow ? 500 : 1200
+            if config.latencyMode == .ultraLow {
+                payload["endpoint_latency_adjustment_level"] = 3
+            }
+        }
 
         if config.sourceLanguage != .auto {
             payload["language_hints"] = [config.sourceLanguage.rawValue]

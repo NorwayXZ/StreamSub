@@ -32,13 +32,17 @@ final class ContinuousSpeechStream: @unchecked Sendable {
     private var lastWordUpdateAt: Date = Date()
     private var pauseTimer: DispatchSourceTimer?
 
-    private let pauseCommitDelay: TimeInterval = 0.65
-    private let maxWordsPerClause: Int = 13
-    private let maxCharsPerClause: Int = 88
+    private var pauseCommitDelay: TimeInterval = 0.36
+    private var maxWordsPerClause: Int = 10
+    private var maxCharsPerClause: Int = 68
     private let softRotateSeconds: TimeInterval = 34.0
     private let hardRotateSeconds: TimeInterval = 48.0
 
-    func start(language: SourceLanguage, onOutput: @escaping (SpeechStreamOutput) -> Void) async throws {
+    func start(
+        language: SourceLanguage,
+        ultraLowLatency: Bool = true,
+        onOutput: @escaping (SpeechStreamOutput) -> Void
+    ) async throws {
         try await AppleSpeechTranscriber.ensureAuthorized()
 
         let loc = AppleSpeechTranscriber.locale(for: language)
@@ -56,6 +60,7 @@ final class ContinuousSpeechStream: @unchecked Sendable {
 
         stateQueue.sync {
             self.language = language
+            self.applyLatencyLocked(ultraLowLatency)
             self.onOutput = onOutput
             self.recognizer = rec
             self.audioFormat = format
@@ -63,6 +68,18 @@ final class ContinuousSpeechStream: @unchecked Sendable {
             self.startNewRecognitionSessionLocked()
             self.startPauseMonitorLocked()
         }
+    }
+
+    func updateLatencyMode(ultraLowLatency: Bool) {
+        stateQueue.async { [weak self] in
+            self?.applyLatencyLocked(ultraLowLatency)
+        }
+    }
+
+    private func applyLatencyLocked(_ ultraLow: Bool) {
+        pauseCommitDelay = ultraLow ? 0.36 : 0.65
+        maxWordsPerClause = ultraLow ? 10 : 13
+        maxCharsPerClause = ultraLow ? 68 : 88
     }
 
     func updateLanguage(_ newLanguage: SourceLanguage) {
@@ -179,7 +196,7 @@ final class ContinuousSpeechStream: @unchecked Sendable {
     private func startPauseMonitorLocked() {
         pauseTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: stateQueue)
-        timer.schedule(deadline: .now() + 0.25, repeating: 0.22)
+        timer.schedule(deadline: .now() + 0.12, repeating: 0.10)
         timer.setEventHandler { [weak self] in
             guard let self, self.isRunning else { return }
             let now = Date()

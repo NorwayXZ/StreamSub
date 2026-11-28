@@ -17,6 +17,7 @@ final class ZhipuGLMRealtimeEngine: CloudTranslationEngine, @unchecked Sendable 
     private var isReady = false
     private var usedAudioModalityFallback = false
     private var useWavFormat = false
+    private var useMinimalVADFallback = false
 
     private let stateQueue = DispatchQueue(label: "com.streamsub.zhipu.state")
     private var audioSendBuffer: [Float] = []
@@ -34,6 +35,7 @@ final class ZhipuGLMRealtimeEngine: CloudTranslationEngine, @unchecked Sendable 
         self.isReady = false
         self.usedAudioModalityFallback = false
         self.useWavFormat = false
+        self.useMinimalVADFallback = false
 
         try await openSocket(textOnly: true)
         scheduleSessionRefresh()
@@ -47,8 +49,8 @@ final class ZhipuGLMRealtimeEngine: CloudTranslationEngine, @unchecked Sendable 
         stateQueue.async { [weak self] in
             guard let self, !self.isStopped, self.isReady, let ws = self.webSocketTask else { return }
             self.audioSendBuffer.append(contentsOf: chunk.samples)
-            // Send ~100ms chunks (16000 * 0.1s = 1600 float samples)
-            guard self.audioSendBuffer.count >= 1600 else { return }
+            // Send ~40ms chunks (16000 * 0.04s = 640 float samples) for minimum latency
+            guard self.audioSendBuffer.count >= 640 else { return }
             let slice = self.audioSendBuffer
             self.audioSendBuffer.removeAll(keepingCapacity: true)
 
@@ -121,15 +123,25 @@ final class ZhipuGLMRealtimeEngine: CloudTranslationEngine, @unchecked Sendable 
             betaFields["tts_source"] = "e2e"
         }
 
+        let turnDetection: [String: Any]
+        if !useMinimalVADFallback && config.latencyMode == .ultraLow {
+            turnDetection = [
+                "type": "server_vad",
+                "threshold": 0.5,
+                "prefix_padding_ms": 150,
+                "silence_duration_ms": 240
+            ]
+        } else {
+            turnDetection = ["type": "server_vad"]
+        }
+
         var sessionObj: [String: Any] = [
             "model": model,
             "modalities": textOnly ? ["text"] : ["text", "audio"],
-            "instructions": config.buildTranslationSystemPrompt(),
+            "instructions": config.buildRealtimeTranslationPrompt(),
             "input_audio_format": useWavFormat ? "wav" : "pcm16",
             "output_audio_format": "pcm",
-            "turn_detection": [
-                "type": "server_vad"
-            ],
+            "turn_detection": turnDetection,
             "beta_fields": betaFields
         ]
         if !textOnly {
@@ -287,6 +299,9 @@ final class ZhipuGLMRealtimeEngine: CloudTranslationEngine, @unchecked Sendable 
                 } else if !useWavFormat && lower.contains("pcm16") {
                     useWavFormat = true
                     try? await sendSessionUpdate(task: task, model: config.effectiveModel, textOnly: !usedAudioModalityFallback)
+                } else if !useMinimalVADFallback && (lower.contains("vad") || lower.contains("silence") || lower.contains("turn_detection")) {
+                    useMinimalVADFallback = true
+                    try? await sendSessionUpdate(task: task, model: config.effectiveModel, textOnly: !usedAudioModalityFallback)
                 } else {
                     onEvent?(.error("智谱 GLM 实时接口报错：\(msg)"))
                 }
@@ -430,8 +445,9 @@ final class TencentRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
         stateQueue.async { [weak self] in
             guard let self, !self.isStopped, let ws = self.webSocketTask else { return }
             self.audioSendBuffer.append(pcm16)
-            // Official Tencent recommendation: 200ms slices at 16kHz 16-bit mono = 6400 bytes
-            guard self.audioSendBuffer.count >= 6400 else { return }
+            // Send 80ms slices (2560 bytes @ 16kHz PCM16) in ultraLow mode, 160ms (5120 bytes) in balanced mode
+            let targetBytes = self.config.latencyMode == .ultraLow ? 2560 : 5120
+            guard self.audioSendBuffer.count >= targetBytes else { return }
             let packet = self.audioSendBuffer
             self.audioSendBuffer.removeAll(keepingCapacity: true)
             ws.send(.data(packet)) { _ in }

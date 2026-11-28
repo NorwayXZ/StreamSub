@@ -167,8 +167,28 @@ struct LiveControlView: View {
                                 }
                             }
                             .labelsHidden()
-                            .frame(width: 125)
+                            .frame(width: 115)
                         }
+
+                        Divider()
+                            .frame(height: 16)
+
+                        HStack(spacing: 6) {
+                            Image(systemName: "bolt.fill")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(coordinator.config.latencyMode == .ultraLow ? .orange : .secondary)
+                            Text("响应")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Picker("", selection: $coordinator.config.latencyMode) {
+                                ForEach(LatencyMode.allCases) { mode in
+                                    Text(mode.shortName).tag(mode)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 112)
+                        }
+                        .help("极速低延迟：40ms 发包 + 主动抢跑切句，主播还没说完就先出前半句；均衡模式：等主播停顿再整句翻译。")
 
                         Spacer()
                     }

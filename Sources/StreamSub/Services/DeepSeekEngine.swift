@@ -34,7 +34,10 @@ final class DeepSeekTranslationEngine: CloudTranslationEngine, @unchecked Sendab
 
         if config.deepSeekSTTMode == .appleStreaming {
             useAppleStreaming = true
-            try await speechStream.start(language: config.sourceLanguage) { [weak self] output in
+            try await speechStream.start(
+                language: config.sourceLanguage,
+                ultraLowLatency: config.latencyMode == .ultraLow
+            ) { [weak self] output in
                 self?.handleAppleSpeechOutput(output)
             }
         } else {
@@ -47,6 +50,7 @@ final class DeepSeekTranslationEngine: CloudTranslationEngine, @unchecked Sendab
     func updateConfig(_ config: AppConfig) {
         self.config = config
         speechStream.updateLanguage(config.sourceLanguage)
+        speechStream.updateLatencyMode(ultraLowLatency: config.latencyMode == .ultraLow)
         segmenter.updateParameters(
             rmsThreshold: Float(config.vadSensitivity),
             maxChunkSeconds: min(3.5, config.maxChunkSeconds)

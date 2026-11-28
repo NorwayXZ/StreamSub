@@ -271,7 +271,7 @@ struct SubtitleOverlayContentView: View {
             }
         }
         .animation(.easeInOut(duration: 0.16), value: isHovering)
-        .animation(.easeOut(duration: 0.18), value: visibleEntries)
+        .animation(.easeOut(duration: 0.06), value: visibleEntries.map(\.id))
         .onHover { hovering in
             isHovering = hovering
         }

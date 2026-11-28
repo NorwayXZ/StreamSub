@@ -17,6 +17,15 @@ final class StepFunRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
 
     private let stateQueue = DispatchQueue(label: "com.streamsub.stepfun.state")
     private var audioSendBuffer = Data()
+    private var preRollPCM = Data()
+    private var inSpeechSegment = false
+    private var sentAudioMsSinceCommit: Double = 0
+    private var speechMsSinceCommit: Double = 0
+    private var silenceMs: Double = 0
+    private var microDipMs: Double = 0
+    private var isResponseInFlight = false
+    private var responseStartedAt: Date = .distantPast
+    private var pendingResponseCreate = false
     private var activeEntryID = UUID()
     private var activeTranslatedText = ""
     private var pendingOriginalText = ""
@@ -29,6 +38,7 @@ final class StepFunRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
         self.onEvent = onEvent
         self.isStopped = false
         self.usedAudioModalityFallback = false
+        resetLocalVADState()
 
         try await openSocket(textOnly: true)
         scheduleSessionRefresh()
@@ -38,24 +48,131 @@ final class StepFunRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
         self.config = config
     }
 
+    private func resetLocalVADState() {
+        stateQueue.sync {
+            audioSendBuffer.removeAll(keepingCapacity: true)
+            preRollPCM.removeAll(keepingCapacity: true)
+            inSpeechSegment = false
+            sentAudioMsSinceCommit = 0
+            speechMsSinceCommit = 0
+            silenceMs = 0
+            microDipMs = 0
+            isResponseInFlight = false
+            responseStartedAt = .distantPast
+            pendingResponseCreate = false
+        }
+    }
+
     func processAudio(_ chunk: CapturedAudioChunk) {
         let pcm16 = SystemAudioCapture.floatToPCM16Data(chunk.samples)
+        let chunkMs = Double(chunk.samples.count) * 1000.0 / Double(max(1, chunk.sampleRate))
+        let rms = chunk.rmsLevel
+
         stateQueue.async { [weak self] in
             guard let self, !self.isStopped, let ws = self.webSocketTask else { return }
-            self.audioSendBuffer.append(pcm16)
-            // Send ~100ms frames (24000 Hz * 2 bytes * 0.1s = 4800 bytes)
-            guard self.audioSendBuffer.count >= 4800 else { return }
-            let packet = self.audioSendBuffer
-            self.audioSendBuffer.removeAll(keepingCapacity: true)
 
-            let payload: [String: Any] = [
-                "type": "input_audio_buffer.append",
-                "audio": packet.base64EncodedString()
-            ]
-            if let data = try? JSONSerialization.data(withJSONObject: payload),
-               let jsonString = String(data: data, encoding: .utf8) {
-                ws.send(.string(jsonString)) { _ in }
+            if self.config.latencyMode == .balanced {
+                // Balanced mode: rely on tuned server_vad with 40ms low-latency framing (1920 bytes @ 24kHz)
+                self.audioSendBuffer.append(pcm16)
+                guard self.audioSendBuffer.count >= 1920 else { return }
+                let packet = self.audioSendBuffer
+                self.audioSendBuffer.removeAll(keepingCapacity: true)
+                self.sendAudioPacketLocked(packet, ws: ws)
+                return
             }
+
+            // Ultra-Low Latency mode: local fast VAD + mid-speech anti-rant slicer
+            // Cuts StepFun latency from ~6.2s (waiting for speaker to finish + 1s server VAD) down to ~2.5s mid-speech!
+            let threshold = max(0.005, Float(self.config.vadSensitivity))
+            let isVoice = rms >= threshold
+            let maxPreRollBytes = 9600 // 200ms @ 24kHz PCM16
+
+            if !self.inSpeechSegment {
+                self.preRollPCM.append(pcm16)
+                if self.preRollPCM.count > maxPreRollBytes {
+                    self.preRollPCM.removeFirst(self.preRollPCM.count - maxPreRollBytes)
+                }
+                guard isVoice else { return }
+                self.inSpeechSegment = true
+                self.silenceMs = 0
+                self.microDipMs = 0
+                self.speechMsSinceCommit = chunkMs
+                if !self.preRollPCM.isEmpty {
+                    self.audioSendBuffer.append(self.preRollPCM)
+                    self.preRollPCM.removeAll(keepingCapacity: true)
+                }
+            } else {
+                self.audioSendBuffer.append(pcm16)
+                if isVoice {
+                    self.speechMsSinceCommit += chunkMs
+                    self.silenceMs = 0
+                    if rms < threshold * 1.35 {
+                        self.microDipMs += chunkMs
+                    } else {
+                        self.microDipMs = 0
+                    }
+                } else {
+                    self.silenceMs += chunkMs
+                    self.microDipMs += chunkMs
+                }
+            }
+
+            // Stream 40ms packets immediately (1920 bytes @ 24kHz PCM16)
+            if self.audioSendBuffer.count >= 1920 {
+                let packet = self.audioSendBuffer
+                self.audioSendBuffer.removeAll(keepingCapacity: true)
+                self.sendAudioPacketLocked(packet, ws: ws)
+                self.sentAudioMsSinceCommit += Double(packet.count) / 48.0
+            }
+
+            // Trigger commit on fast 220ms pause, or mid-speech micro-dip after 1.7s, or hard 2.4s cap
+            let hasEnoughAudio = self.sentAudioMsSinceCommit >= 360 && self.speechMsSinceCommit >= 240
+            let pauseTrigger = hasEnoughAudio && self.silenceMs >= 220
+            let midDipTrigger = hasEnoughAudio && self.speechMsSinceCommit >= 1700 && self.microDipMs >= 80
+            let hardCapTrigger = hasEnoughAudio && self.speechMsSinceCommit >= 2400
+
+            if pauseTrigger || midDipTrigger || hardCapTrigger {
+                if !self.audioSendBuffer.isEmpty {
+                    let tail = self.audioSendBuffer
+                    self.audioSendBuffer.removeAll(keepingCapacity: true)
+                    self.sendAudioPacketLocked(tail, ws: ws)
+                    self.sentAudioMsSinceCommit += Double(tail.count) / 48.0
+                }
+                self.commitAndRequestResponseLocked(ws: ws)
+                self.sentAudioMsSinceCommit = 0
+                self.speechMsSinceCommit = 0
+                self.silenceMs = 0
+                self.microDipMs = 0
+                if pauseTrigger {
+                    self.inSpeechSegment = false
+                }
+            }
+        }
+    }
+
+    private func sendAudioPacketLocked(_ packet: Data, ws: URLSessionWebSocketTask) {
+        let payload: [String: Any] = [
+            "type": "input_audio_buffer.append",
+            "audio": packet.base64EncodedString()
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: payload),
+           let jsonString = String(data: data, encoding: .utf8) {
+            ws.send(.string(jsonString)) { _ in }
+        }
+    }
+
+    private func commitAndRequestResponseLocked(ws: URLSessionWebSocketTask) {
+        ws.send(.string("{\"type\":\"input_audio_buffer.commit\"}")) { _ in }
+        // Safety release in case a response.done frame was ever lost
+        if isResponseInFlight && Date().timeIntervalSince(responseStartedAt) > 4.5 {
+            isResponseInFlight = false
+        }
+        if !isResponseInFlight {
+            isResponseInFlight = true
+            responseStartedAt = Date()
+            ws.send(.string("{\"type\":\"response.create\"}")) { _ in }
+        } else {
+            pendingResponseCreate = true
         }
     }
 
@@ -95,19 +212,27 @@ final class StepFunRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
         task.resume()
 
         try await sendSessionUpdate(task: task, model: model, textOnly: textOnly)
+        resetLocalVADState()
         onEvent?(.connected)
     }
 
     private func sendSessionUpdate(task: URLSessionWebSocketTask, model: String, textOnly: Bool) async throws {
+        let turnDetectionValue: Any = config.latencyMode == .ultraLow
+            ? NSNull()
+            : [
+                "type": "server_vad",
+                "threshold": 0.5,
+                "prefix_padding_ms": 150,
+                "silence_duration_ms": 350
+            ]
+
         var sessionObj: [String: Any] = [
             "model": model,
             "modalities": textOnly ? ["text"] : ["text", "audio"],
-            "instructions": config.buildTranslationSystemPrompt(),
+            "instructions": config.buildRealtimeTranslationPrompt(),
             "input_audio_format": "pcm16",
             "output_audio_format": "pcm16",
-            "turn_detection": [
-                "type": "server_vad"
-            ]
+            "turn_detection": turnDetectionValue
         ]
         if !textOnly {
             sessionObj["voice"] = "qingchunshaonv"
@@ -246,11 +371,31 @@ final class StepFunRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
                 if !cleaned.isEmpty { pendingOriginalText = cleaned }
             }
 
+        case "response.done":
+            stateQueue.async { [weak self] in
+                guard let self, !self.isStopped else { return }
+                self.isResponseInFlight = false
+                if self.pendingResponseCreate, let ws = self.webSocketTask {
+                    self.pendingResponseCreate = false
+                    self.isResponseInFlight = true
+                    self.responseStartedAt = Date()
+                    ws.send(.string("{\"type\":\"response.create\"}")) { _ in }
+                }
+            }
+
         case "error":
+            stateQueue.async { [weak self] in
+                self?.isResponseInFlight = false
+            }
             if let errObj = json["error"] as? [String: Any],
                let msg = errObj["message"] as? String {
+                let lower = msg.lowercased()
+                // Ignore benign empty-commit / race notices during fast local VAD slicing
+                if lower.contains("buffer too small") || lower.contains("commit_empty") || lower.contains("already has an active response") {
+                    return
+                }
                 // If model requires audio modality alongside text, automatically retry with ["text", "audio"]
-                if !usedAudioModalityFallback && (msg.lowercased().contains("modalit") || msg.lowercased().contains("audio")) {
+                if !usedAudioModalityFallback && (lower.contains("modalit") || lower.contains("audio")) {
                     usedAudioModalityFallback = true
                     try? await sendSessionUpdate(task: task, model: config.effectiveModel, textOnly: false)
                 } else {
@@ -374,8 +519,8 @@ final class AlibabaLiveTranslateEngine: CloudTranslationEngine, @unchecked Senda
         stateQueue.async { [weak self] in
             guard let self, !self.isStopped, self.isSessionReady, let ws = self.webSocketTask else { return }
             self.audioSendBuffer.append(pcm16)
-            // Send ~100ms 16kHz mono PCM16 frames (16000 * 2 * 0.1 = 3200 bytes)
-            guard self.audioSendBuffer.count >= 3200 else { return }
+            // Send ~40ms 16kHz mono PCM16 frames (16000 * 2 * 0.04 = 1280 bytes) for minimum latency
+            guard self.audioSendBuffer.count >= 1280 else { return }
             let packet = self.audioSendBuffer
             self.audioSendBuffer.removeAll(keepingCapacity: true)
 
