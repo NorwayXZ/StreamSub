@@ -152,18 +152,28 @@ struct MainWindowView: View {
             headerUpdateButton
 
             // 1-click Hide / Show Original Text toggle
-            Button {
-                coordinator.config.showBilingual.toggle()
-            } label: {
-                Label(
-                    coordinator.config.showBilingual ? "隐藏原文" : "显示原文",
-                    systemImage: coordinator.config.showBilingual ? "eye.slash" : "text.alignleft"
-                )
-                .font(.system(size: 12.5, weight: .medium))
+            if coordinator.config.showBilingual {
+                Button {
+                    coordinator.config.showBilingual = false
+                } label: {
+                    Label("隐藏原文", systemImage: "eye.slash")
+                        .font(.system(size: 12.5, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .help("当前显示双语，点击隐藏外语原文（仅看译文）")
+            } else {
+                Button {
+                    coordinator.config.showBilingual = true
+                } label: {
+                    Label("已隐藏原文", systemImage: "eye.slash.fill")
+                        .font(.system(size: 12.5, weight: .semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.indigo)
+                .controlSize(.regular)
+                .help("当前仅显示译文，点击恢复显示外语原文")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.regular)
-            .help("一键隐藏或显示外语原文，只保留翻译字幕")
 
             // Floating subtitle bar toggle
             Button {

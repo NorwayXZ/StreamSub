@@ -245,17 +245,26 @@ struct LiveControlView: View {
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button {
-                            coordinator.config.showBilingual.toggle()
-                        } label: {
-                            Label(
-                                coordinator.config.showBilingual ? "隐藏原文" : "显示原文",
-                                systemImage: coordinator.config.showBilingual ? "eye.slash" : "eye"
-                            )
-                            .font(.system(size: 11.5))
+                        if coordinator.config.showBilingual {
+                            Button {
+                                coordinator.config.showBilingual = false
+                            } label: {
+                                Label("隐藏原文", systemImage: "eye.slash")
+                                    .font(.system(size: 11.5))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        } else {
+                            Button {
+                                coordinator.config.showBilingual = true
+                            } label: {
+                                Label("已隐藏原文", systemImage: "eye.slash.fill")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.indigo)
+                            .controlSize(.small)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
 
                         Button {
                             coordinator.copyAllHistory()
@@ -318,13 +327,18 @@ struct LiveControlView: View {
                         .padding(.vertical, 36)
                     } else {
                         ScrollViewReader { proxy in
+                            let displayedEntries = coordinator.entries.filter {
+                                coordinator.config.showBilingual
+                                    ? (!$0.translatedText.isEmpty || !$0.originalText.isEmpty)
+                                    : !$0.translatedText.isEmpty
+                            }
                             LazyVStack(alignment: .leading, spacing: 8) {
-                                ForEach(coordinator.entries) { item in
+                                ForEach(displayedEntries) { item in
                                     transcriptRow(item)
                                         .id(item.id)
                                 }
                             }
-                            .onChange(of: coordinator.entries.last?.id) { _, lastID in
+                            .onChange(of: displayedEntries.last?.id) { _, lastID in
                                 if let lastID {
                                     withAnimation(.easeOut(duration: 0.2)) {
                                         proxy.scrollTo(lastID, anchor: .bottom)
@@ -398,10 +412,12 @@ struct LiveControlView: View {
                 .padding(.top, 2)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.translatedText)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .textSelection(.enabled)
+                if !item.translatedText.isEmpty {
+                    Text(item.translatedText)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                }
                 if coordinator.config.showBilingual && !item.originalText.isEmpty {
                     Text(item.originalText)
                         .font(.system(size: 11.5))

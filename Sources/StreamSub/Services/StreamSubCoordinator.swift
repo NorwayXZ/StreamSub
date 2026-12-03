@@ -299,6 +299,9 @@ final class StreamSubCoordinator: ObservableObject {
     }
 
     private func upsertSubtitle(id: UUID, original: String, translated: String, isPartial: Bool) {
+        if !config.showBilingual && translated.isEmpty {
+            return
+        }
         lastSubtitleUpdateAt = Date()
         if let idx = entries.firstIndex(where: { $0.id == id }) {
             if !original.isEmpty {
@@ -307,6 +310,8 @@ final class StreamSubCoordinator: ObservableObject {
             entries[idx].translatedText = translated
             entries[idx].isPartial = isPartial
         } else {
+            // Drop any stale partial entry that never received a translation before starting a new line
+            entries.removeAll { $0.isPartial && $0.translatedText.isEmpty && $0.id != id }
             let entry = SubtitleEntry(
                 id: id,
                 originalText: original,
@@ -326,6 +331,7 @@ final class StreamSubCoordinator: ObservableObject {
             overlayEntries[oIdx].translatedText = translated
             overlayEntries[oIdx].isPartial = isPartial
         } else {
+            overlayEntries.removeAll { $0.isPartial && $0.translatedText.isEmpty && $0.id != id }
             let entry = SubtitleEntry(
                 id: id,
                 originalText: original,
@@ -419,9 +425,10 @@ final class StreamSubCoordinator: ObservableObject {
     func copyAllHistory() {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss"
-        let text = entries.map { item in
+        let text = entries.compactMap { item -> String? in
+            if !config.showBilingual && item.translatedText.isEmpty { return nil }
             let ts = formatter.string(from: item.timestamp)
-            if item.originalText.isEmpty {
+            if !config.showBilingual || item.originalText.isEmpty {
                 return "[\(ts)] \(item.translatedText)"
             }
             return "[\(ts)] \(item.translatedText)\n    \(item.originalText)"

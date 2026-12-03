@@ -316,6 +316,7 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
             return .continueReading
         }
 
+        let targetCode = Self.sonioxTargetCode(for: config.targetLanguage)
         var nextNonFinalOrig = ""
         var nextNonFinalTrans = ""
         var hitEndpoint = false
@@ -330,6 +331,7 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
 
             let isFinal = (token["is_final"] as? Bool) ?? false
             let status = (token["translation_status"] as? String) ?? "original"
+            let tokLang = (token["language"] as? String)?.lowercased()
 
             if status == "translation" {
                 if isFinal {
@@ -338,8 +340,16 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
                 } else {
                     nextNonFinalTrans += tokText
                 }
+            } else if status == "none", let tokLang, (tokLang == targetCode || tokLang.hasPrefix("\(targetCode)-")) {
+                // Speaker is already speaking the target language; Soniox marks these tokens as "none" with language matching targetCode
+                if isFinal {
+                    finalTranslation += tokText
+                    gotFinalTranslation = true
+                } else {
+                    nextNonFinalTrans += tokText
+                }
             } else {
-                // "original" or "none" (when speaker already speaks target language)
+                // "original" foreign speech waiting to be translated: strictly keep in original buffer, NEVER copy into translatedText
                 if isFinal {
                     finalOriginal += tokText
                 } else {
@@ -383,14 +393,18 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
         } else {
             let liveTrans = (finalTranslation + nonFinalTranslation).trimmingCharacters(in: .whitespacesAndNewlines)
             let liveOrig = (finalOriginal + nonFinalOriginal).trimmingCharacters(in: .whitespacesAndNewlines)
-            // If speaker is already speaking target language, Soniox marks tokens as "none" (in liveOrig)
-            let displayTrans = !liveTrans.isEmpty ? liveTrans : liveOrig
-            let displayOrig = !liveTrans.isEmpty ? liveOrig : ""
-            if !displayTrans.isEmpty {
+            if !liveTrans.isEmpty {
                 onEvent?(.partialUpdate(
                     id: activeEntryID,
-                    original: displayOrig.isEmpty ? nil : displayOrig,
-                    translated: displayTrans
+                    original: liveOrig.isEmpty ? nil : liveOrig,
+                    translated: liveTrans
+                ))
+            } else if config.showBilingual && !liveOrig.isEmpty {
+                // Only display pending source speech in the original line when bilingual mode is enabled
+                onEvent?(.partialUpdate(
+                    id: activeEntryID,
+                    original: liveOrig,
+                    translated: ""
                 ))
             }
         }
@@ -401,10 +415,8 @@ final class SonioxRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
     private func commitCurrentLine() {
         let trans = (finalTranslation + nonFinalTranslation).trimmingCharacters(in: .whitespacesAndNewlines)
         let orig = (finalOriginal + nonFinalOriginal).trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalZh = !trans.isEmpty ? trans : orig
-        let finalEn = !trans.isEmpty ? orig : ""
-        if !finalZh.isEmpty {
-            onEvent?(.completedEntry(id: activeEntryID, original: finalEn, translated: finalZh))
+        if !trans.isEmpty {
+            onEvent?(.completedEntry(id: activeEntryID, original: orig, translated: trans))
         }
         activeEntryID = UUID()
         finalOriginal = ""

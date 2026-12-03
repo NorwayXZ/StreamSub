@@ -5,7 +5,7 @@
 ## 1. 项目概览
 
 - **应用名称**：`StreamSub`（macOS 原生直播实时翻译悬浮字幕 App）
-- **当前版本**：`v1.7.0`（Build `21`）
+- **当前版本**：`v1.7.1`（Build `22`）
 - **运行平台**：macOS 15.0+（Apple Silicon / Intel 均可，纯 SwiftPM 工程，**零第三方依赖**）
 - **技术栈**：Swift 6 tools (`swiftLanguageMode(.v5)`)、SwiftUI、AppKit (`NSPanel`)、`ScreenCaptureKit`、`AVFoundation`、`Speech`、`Translation`、`CryptoKit`
 - **GitHub 仓库**：`NorwayXZ/StreamSub`（内置「检查更新」直接拉取该仓库 GitHub Releases）

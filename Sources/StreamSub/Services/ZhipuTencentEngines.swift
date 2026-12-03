@@ -573,17 +573,22 @@ final class TencentRealtimeEngine: CloudTranslationEngine, @unchecked Sendable {
             entryID = created
         }
 
-        let displayTranslated = !targetText.isEmpty ? targetText : (config.showBilingual ? "翻译中..." : "")
-        guard !displayTranslated.isEmpty else { return nil }
-
         if sentenceEnd {
-            onEvent?(.completedEntry(id: entryID, original: sourceText, translated: targetText.isEmpty ? sourceText : targetText))
+            if !targetText.isEmpty {
+                onEvent?(.completedEntry(id: entryID, original: sourceText, translated: targetText))
+            }
             sentenceUUIDMap.removeValue(forKey: rawSentenceID)
-        } else {
+        } else if !targetText.isEmpty {
             onEvent?(.partialUpdate(
                 id: entryID,
                 original: sourceText.isEmpty ? nil : sourceText,
-                translated: displayTranslated
+                translated: targetText
+            ))
+        } else if config.showBilingual && !sourceText.isEmpty {
+            onEvent?(.partialUpdate(
+                id: entryID,
+                original: sourceText,
+                translated: ""
             ))
         }
 

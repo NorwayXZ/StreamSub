@@ -179,7 +179,7 @@ struct StreamSubApp: App {
                 coordinator.toggleOverlay()
             }
 
-            Button(coordinator.config.showBilingual ? "隐藏原文（仅看译文）" : "显示原文（双语）") {
+            Button(coordinator.config.showBilingual ? "隐藏原文（切换为仅看译文）" : "✓ 已隐藏原文（点击恢复双语）") {
                 coordinator.config.showBilingual.toggle()
             }
 

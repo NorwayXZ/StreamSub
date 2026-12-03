@@ -7,6 +7,12 @@ final class FloatingSubtitlePanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// Ensures hover bar buttons on the non-activating floating panel respond on the very first click
+/// even while another app (e.g. browser or game) is focused.
+final class InteractiveOverlayHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 @MainActor
 final class SubtitleOverlayWindowController: NSObject, NSWindowDelegate {
     private weak var coordinator: StreamSubCoordinator?
@@ -73,7 +79,7 @@ final class SubtitleOverlayWindowController: NSObject, NSWindowDelegate {
                     self?.coordinator?.persistOverlayFrame(rect)
                 }
             )
-            let hosting = NSHostingView(rootView: rootView)
+            let hosting = InteractiveOverlayHostingView(rootView: rootView)
             hosting.wantsLayer = true
             hosting.layer?.backgroundColor = NSColor.clear.cgColor
             panel.contentView = hosting
@@ -142,7 +148,14 @@ struct SubtitleOverlayContentView: View {
     @State private var lastResizeDrag: CGSize = .zero
 
     private var visibleEntries: [SubtitleEntry] {
-        Array(coordinator.overlayEntries.suffix(max(1, coordinator.config.maxVisibleLines)))
+        let filtered = coordinator.overlayEntries.filter { entry in
+            if coordinator.config.showBilingual {
+                return !entry.translatedText.isEmpty || !entry.originalText.isEmpty
+            } else {
+                return !entry.translatedText.isEmpty
+            }
+        }
+        return Array(filtered.suffix(max(1, coordinator.config.maxVisibleLines)))
     }
 
     var body: some View {
@@ -177,15 +190,17 @@ struct SubtitleOverlayContentView: View {
                                     )
                             }
 
-                            Text(Self.displayTail(entry.translatedText, maxChars: 68))
-                                .font(.system(size: coordinator.config.fontSize, weight: .bold))
-                                .foregroundStyle(coordinator.config.textColorPreset.color)
-                                .multilineTextAlignment(.center)
-                                .lineLimit(3)
-                                .shadow(
-                                    color: coordinator.config.textShadowEnabled ? .black.opacity(0.95) : .clear,
-                                    radius: 3.5, x: 0, y: 1.5
-                                )
+                            if !entry.translatedText.isEmpty {
+                                Text(Self.displayTail(entry.translatedText, maxChars: 68))
+                                    .font(.system(size: coordinator.config.fontSize, weight: .bold))
+                                    .foregroundStyle(coordinator.config.textColorPreset.color)
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(3)
+                                    .shadow(
+                                        color: coordinator.config.textShadowEnabled ? .black.opacity(0.95) : .clear,
+                                        radius: 3.5, x: 0, y: 1.5
+                                    )
+                            }
                         }
                         .frame(maxWidth: .infinity)
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -215,8 +230,9 @@ struct SubtitleOverlayContentView: View {
 
                         HStack(spacing: 4) {
                             overlayMiniButton(
-                                title: coordinator.config.showBilingual ? "隐藏原文" : "显示原文",
-                                help: "一键隐藏或显示外语原文"
+                                title: coordinator.config.showBilingual ? "隐藏原文" : "已隐藏原文",
+                                isActive: !coordinator.config.showBilingual,
+                                help: coordinator.config.showBilingual ? "点击隐藏外语原文，只看译文" : "当前仅显示译文，点击恢复双语"
                             ) {
                                 coordinator.config.showBilingual.toggle()
                             }
@@ -306,14 +322,17 @@ struct SubtitleOverlayContentView: View {
         }
     }
 
-    private func overlayMiniButton(title: String, help: String, action: @escaping () -> Void) -> some View {
+    private func overlayMiniButton(title: String, isActive: Bool = false, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(Color.white.opacity(0.16), in: Capsule())
+                .background(
+                    (isActive ? Color.accentColor.opacity(0.88) : Color.white.opacity(0.16)),
+                    in: Capsule()
+                )
         }
         .buttonStyle(.plain)
         .help(help)
